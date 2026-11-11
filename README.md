@@ -10,13 +10,19 @@ mean instead of what they happened to type; the enhancement is the rewrite that
 carries those answers into the prompt. It sits where that gap opens, one control
 from Send.
 
-The plugin ships as `dsh-socratic-prompt-enhance`. The rewrite, the kind label
-and the assumed reading ship together; there is no separate question dialog,
-because the questioning happens inside the rewrite. The design is described in
+The plugin ships as `dsh-socratic-prompt-enhance`. The questions and the rewrite
+ship together: the questions live in the panel above the composer, and nothing
+touches the draft until you press Apply. The design is described in
 [the design](docs/design.md).
 
 ## What it does
 
+- **Asks before it writes.** Up to three questions about what the draft leaves
+  unsaid: the outcome, how you would know it worked, what must not change, and
+  any ambiguity where a wrong reading would change the result. Each question
+  carries the reason it is being asked, so you can see what the answer buys.
+  Answer them, or press **Skip** to rewrite without answering, or **Close** to
+  walk away with your draft untouched.
 - **Rewrites the draft you are typing** — not the transcript, not a new message.
 - **Returns the message, not a report.** What you preview is what gets sent,
   apart from the reference markers described below: no preamble, no
@@ -64,20 +70,26 @@ the button still works and appears in the right-hand control group instead. See
 ## Use it
 
 1. Type a draft, for example `fix the login bug pls`.
-2. Click the sparkle. The panel opens and the rewrite streams in. The opening
-   words are held back until they can no longer be a framing label, so the first
-   text may arrive a moment late; the trailer never appears.
-3. Read it. `Read as:` tells you what the model took the draft to be; if it was
+2. Click the sparkle. The panel asks its questions first — up to three, one line
+   each, with the reason each is worth answering.
+3. Answer as many as you like, then press **Rewrite with these answers**. Press
+   **Skip, just rewrite** instead if you would rather not answer; the rewrite
+   runs either way.
+4. The rewrite streams in. The opening words are held back until they can no
+   longer be a framing label, so the first text may arrive a moment late; the
+   trailer never appears.
+5. Read it. `Read as:` tells you what the model took the draft to be; if it was
    unsure about a short draft, `I assumed:` tells you the reading it chose. Add a
    line of intent if the draft left something unsaid, then press **Refine** to
    fold it in.
-4. Press **Apply**. The draft becomes the rewritten prompt, with its reference
+6. Press **Apply**. The draft becomes the rewritten prompt, with its reference
    chips rebuilt.
-5. Press **Undo** in the strip to get your original text back, or **Redo** to
+7. Press **Undo** in the strip to get your original text back, or **Redo** to
    reapply the rewrite. Both restore the reference chips that belonged to that
    snapshot.
 
-Keyboard: **Escape** closes the panel or cancels a rewrite in flight.
+Keyboard: **Escape** closes the panel, cancels a rewrite in flight, or leaves the
+question round with your draft untouched.
 
 ## What it will not do
 
@@ -87,9 +99,12 @@ Keyboard: **Escape** closes the panel or cancels a rewrite in flight.
   the blockquote comes back as text.
 - **It never sends.** The rewrite is a side call, not a message.
 - **It adds nothing to the transcript.** No rows, no turns, no tool calls.
-- **It does not ask questions yet.** When the model is unsure it says what it
-  assumed, in the panel; the field below the result carries the correction. No
-  dialog interrupts you.
+- **It will not interview an empty composer.** The questions are about the draft
+  you wrote, so an empty draft leaves the sparkle unavailable. It never invents
+  a prompt for you to start from.
+- **It never asks you anything you cannot skip.** Every question is optional and
+  the rewrite runs without any answer. A question that fails to arrive ends the
+  round and leaves you able to rewrite, not stuck.
 
 ## Configuration
 

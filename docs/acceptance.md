@@ -76,3 +76,60 @@ The unit tests cover the Host: request validation, prompt assembly, trailer
 parsing, normalisation, marker handling, the preview release rule, the seam
 events, route resolution and NDJSON framing. Rendering, focus, theming, the
 composer's own guards and the reference rebuild round trip are manual by design.
+
+## The interview: ask, answer, compose, apply, undo
+
+Run this after a change to the question round. Each step says what must hold for
+the draft. Restart DSH after a Host change; a client change needs a page reload.
+Use a short draft such as `fix the login bug pls`.
+
+A. **Ask opens without touching the draft.** Click the sparkle. The panel shows
+   *A few questions first* with a loading line, then one input per question, each
+   with its *Why* line. **Draft unchanged:** the composer text and its cursor are
+   the same as before the click.
+
+B. **Answering does not touch the draft.** Type an answer into one question
+   field. **Draft unchanged:** the composer text is the same, and Apply is not yet
+   available.
+
+C. **Skip composes as before.** Press **Skip, just rewrite** (with or without
+   answers typed). The rewrite streams in the preview and the result has no
+   question text in it. **Draft unchanged** until the next step.
+
+D. **Rewrite with these answers.** Start again from A, answer at least one
+   question, press **Rewrite with these answers**. The rewrite streams and uses
+   the answer's own words; no answer text is shown as an instruction. **Draft
+   unchanged** until Apply.
+
+E. **Empty answers are never sent.** Leave every answer blank and press
+   **Rewrite with these answers**: the outcome matches Skip. **Draft unchanged.**
+
+F. **Preview holds the message only.** The preview contains the message and
+   nothing else: no question list, no `Why:` line, no JSON, no `confidence`.
+   **Draft unchanged.**
+
+G. **Stale questions are refused.** Start a question round, then type into the
+   composer before the questions arrive. The panel shows *The draft changed after
+   these questions arrived* and offers no compose. **Draft unchanged** by the
+   refusal; close and ask again to continue.
+
+H. **Escape or Close from the question round** returns to idle. **Draft
+   unchanged.** No preview is left behind.
+
+I. **Apply writes once.** After a rewrite from C or D, press Apply: the composer
+   text becomes the rewrite, and the strip shows *Prompt rewritten · Undo*.
+
+J. **Undo returns the original.** Press Undo: the original draft text returns,
+   with its reference chips if it had any.
+
+K. **Redo reapplies.** Press Redo: the rewrite returns.
+
+L. **Session switch aborts the question round.** Start a round, switch Sessions.
+   The round stops, the panel resets, and nothing appears in the other Session.
+   **Draft unchanged** in the original Session.
+
+Automated coverage for the Host side of this flow is in `test/ask.test.mjs`
+(ask shape, no preview frames in ask mode, fallback question, bounds, hostile
+trailer). Steps A-L are manual: they exercise the panel, focus and the composer,
+which the suite does not load. The live model's wording is not verified by any
+step here; the recorded fixtures prove only the gates on recorded text.

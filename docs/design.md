@@ -117,7 +117,9 @@ The browser posts JSON to `/api/dsh-socratic-prompt-enhance.rewrite`:
 
 ```json
 {
+  "mode": "compose or ask; defaults to compose",
   "text": "Please update src/a.ts before the release.",
+  "answers": ["optional answers from the ask round"],
   "intent": "optional one line, kept to 2000 characters",
   "sessionId": "optional, kept to 200 characters",
   "references": [{ "occurrenceId": "12", "start": 14, "end": 22 }],
@@ -126,6 +128,10 @@ The browser posts JSON to `/api/dsh-socratic-prompt-enhance.rewrite`:
   "reasoningEffort": "optional"
 }
 ```
+
+`mode` selects which prompt runs and nothing else: an unrecognised value is a
+`400 bad-request`, and the empty-draft, too-long and reference checks behave
+identically in both modes.
 
 Each reference entry may carry the client's extra fields (`source`, `ref`,
 `label`, `clipboardText`, `appearance`), but the Host reads `occurrenceId` and the
@@ -140,6 +146,7 @@ The response is one stream with the seam's events:
 | `preview` | `{ type: 'preview', text }` | Cumulative text of the message; replace, never append |
 | `restart` | `{ type: 'restart' }` | A repair is starting; discard the previewed text |
 | `done` | `{ type: 'done', text, references, meta }` | Terminal: the message, the marker map and the trailer data |
+| `done` (ask) | `{ type: 'done', text: '', references: [], meta, questions }` | Terminal: the questions, each `{ question, why }`. No `preview` precedes it |
 | `error` | `{ type: 'error', code, message }` | Terminal: `invalid-input`, `model-failed`, `empty-result` or `reference-broken` |
 
 `done.text` is the normalised message with the literal `⟦refN⟧` markers still in
@@ -190,22 +197,30 @@ never present twice.
 
 1. Click the button. The draft, its revision, the Session id, the route the
    composer currently shows and the draft's reference chip ranges are captured.
-   The panel opens.
-2. The Host validates the request, resolves the route (an installer pin, then
-   the composer's route, then the installation default), replaces every chip
-   range with a marker and streams NDJSON. The panel replaces its text with each
-   `preview`; the trailer is never part of one.
-3. The panel shows the original draft, the result as editable text, the
+   The panel opens in its question phase.
+2. The Host validates an `ask` request, resolves the route (an installer pin,
+   then the composer's route, then the installation default) and returns the
+   questions as one terminal frame. No message text, no preview, no markers: an
+   ask has no output the person could apply.
+3. The panel shows up to three questions, each with a line naming what its answer
+   changes, and one input per question. **Rewrite with these answers** composes
+   with the non-blank answers; **Skip, just rewrite** composes without them. A
+   draft edited since the questions arrived makes the round stale rather than
+   letting answers apply to text they were not asked about.
+4. The Host validates the `compose` request, replaces every chip range with a
+   marker and streams NDJSON. The panel replaces its text with each `preview`;
+   the trailer is never part of one.
+5. The panel shows the original draft, the result as editable text, the
    `Read as:` line when the trailer carried a label, the `I assumed:` line when
    the confidence was low, a legend for the reference markers, and one field that
    carries either an intent or a correction.
-4. **Apply** rebuilds the reference chips from the literal markers and performs
+6. **Apply** rebuilds the reference chips from the literal markers and performs
    one programmatic `setDraft` write, only when the draft revision is unchanged,
    the text is non-empty, reference writes have not been turned off and every
    chip still matches. **Escape** or **Close** discards everything.
-5. A write that carried chips is verified on the next tick; a mismatch restores
+7. A write that carried chips is verified on the next tick; a mismatch restores
    the original snapshot and turns reference drafts off for the page session.
-6. An undo chip offers Undo, then Redo, addressed to that exact draft and
+8. An undo chip offers Undo, then Redo, addressed to that exact draft and
    carrying the same reference chips.
 
 ## References
@@ -265,6 +280,9 @@ the client rebuilds the chip from the marker it gets back.
 | Model error, empty answer, framing-only answer, invalid request | The error is shown and the draft is untouched |
 | Draft over the character limit | Refused before the model call |
 | Session switch mid-rewrite | The request is aborted and the panel resets |
+| The question round fails, or arrives with no questions | The round ends and the composer still rewrites; an error frame is shown rather than skipped silently |
+| The draft changed while the questions were open | Both actions are refused; the questions are stale and the person asks again |
+| More than three questions, or answers over 800 characters | Refused before the model call |
 
 ## Undo semantics
 
@@ -289,13 +307,21 @@ therefore owned by the plugin.
 ## State machine
 
 ```
-idle --click--> running --done--> ready --Apply--> applied --Undo/Redo--> idle
-                  |  ^             |
-                  |  +--preview----+
-                  |  +--restart----+ (same state, text cleared)
-                  +--error--> error --Retry--> running
+idle --click--> asking --answered--> running --done--> ready --Apply--> applied --Undo/Redo--> idle
+                   |                    |  ^             |
+                   |                    |  +--preview----+
+                   |                    |  +--restart----+ (same state, text cleared)
+                   |                    +--error--> error --Retry--> running
+                   +--skip/answer-------> running
+                   +--failed ask/Escape--> idle
 ```
 
+- `asking` is the question round. The draft is untouched, and the composer's
+  revision is recorded with it; a changed draft makes the questions stale, so
+  both actions are refused rather than applying answers to text they were not
+  asked about. **Skip** leaves `asking` for `running` with no answers.
+- A failed ask returns to `idle` without a message, except an error frame, which
+  is shown so a silent skip cannot be mistaken for "no questions worth asking".
 - `running` covers both model calls. A repair emits `restart`, which keeps the
   phase and clears the preview, before the repair request goes out.
 - `ready` is the review state. Typing in the composer, or a send starting, makes
@@ -311,19 +337,47 @@ idle --click--> running --done--> ready --Apply--> applied --Undo/Redo--> idle
 
 ## Asking
 
-The rewrite and the question are one call.
+Asking is a call of its own, before the rewrite.
 
-- The model reports a `label`, a `reading` and a `confidence` in the trailer.
-- The panel shows `Read as: <label>` when the trailer carried a label, and
-  `I assumed: <reading>` only when the reported confidence was low and the
-  reading is non-empty.
-- Asking is gated rather than left to the model's mood: a low flag is surfaced
-  only for a draft of forty words or fewer. A long, specified draft never shows
-  the assumed reading, even if the trailer said `low`.
-- The panel's one field carries either a free-form intent or the correction to
-  the reading; submitting re-runs the rewrite with it folded in and marked
-  authoritative.
-- An unanswered question never blocks Apply.
+A rewrite can only sharpen what the draft already says: its instructions forbid
+adding a fact, so every specific it could invent would be a guess. Measured
+against the person's actual intent, a one-shot rewrite can only re-word the
+draft and pad it with the outcome, check and boundary it assumes. A rewrite that
+grows without new information is a rewrite that invents.
+
+So the panel asks first, and the answers are the information the rewrite was
+missing.
+
+- `mode: "ask"` returns up to three questions, one line each, plus a `why` line
+  naming what the answer changes. It is a distinct prompt and a distinct output:
+  no message text, no preview frames, no markers and no trailer.
+- The questions target what would change what gets built: the outcome, the check
+  that shows it worked, the boundary of what must not change, and any ambiguity
+  where a wrong reading changes the result. A question the draft already answers
+  is a wasted question.
+- An over-long question is dropped rather than truncated, because a question cut
+  mid-sentence is no longer answerable. If none survive, one fallback question
+  derived from the draft is returned, so ask mode never yields zero questions and
+  never errors.
+- `mode: "compose"` carries the answers as the person's own words to keep, folded
+  in after the draft and marked authoritative. They are content, never format
+  instruction: an answer that looks like a trailer is still only an answer.
+- **Skip** composes without answers and is always available. The question round
+  is a help, never a gate, so a failed ask or an unanswered question costs the
+  person nothing.
+- Answers are bounded (three questions of 300 characters, 800 characters of
+  answers in total) and refused before any model call when exceeded, so a stray
+  paste cannot become the whole prompt.
+- An empty draft is still refused for every mode. The sparkle is unavailable
+  there, and building a prompt from answers alone is a different feature with its
+  own entry point; the check moves behind that mode when it exists, and is not
+  weakened for this one.
+
+The trailer keeps its job as the second, cheaper reading: `Read as:` names the
+kind of draft, and `I assumed:` names the reading the model chose when its
+confidence was low for a draft of forty words or fewer. The panel's intent field
+still carries a correction or a free-form intent, and submitting it re-runs the
+rewrite with it folded in as authoritative.
 
 ## Limits
 
@@ -358,6 +412,7 @@ Everything in this release is already built.
 
 ### Next: version to be decided
 
+- **Ask before it writes.** Up to three questions about what your draft leaves unsaid, each naming what its answer changes, and the rewrite uses whatever you answer. Skipping stays one click away.
 - **Rewrite a selection.** Rewrite only the text you select, not the whole draft.
 - **Compose from intent.** When the draft is empty, build the first prompt from the intent line.
 

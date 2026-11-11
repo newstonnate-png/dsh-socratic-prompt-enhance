@@ -74,6 +74,14 @@ window.__ModuleLoader__.load({
         'chip.redo': 'Redo',
         'chip.dismiss': 'Dismiss',
         'chip.stale': 'The draft changed since this rewrite, so undo would overwrite your edits.',
+        'ask.heading': 'A few questions first',
+        'ask.intro': 'Answer what you can. Skip sends your draft to be rewritten as it is.',
+        'ask.loading': 'Finding the questions that would change the result…',
+        'ask.why': 'Why: {why}',
+        'ask.answerPlaceholder': 'Optional. Your answer, in your own words.',
+        'ask.rewriteWithAnswers': 'Rewrite with these answers',
+        'ask.skip': 'Skip, just rewrite',
+        'ask.stale': 'The draft changed after these questions arrived. Close and ask again.',
       },
       zh: {
         'button.tooltip': '改写这条提示词',
@@ -112,6 +120,14 @@ window.__ModuleLoader__.load({
         'chip.redo': '重做',
         'chip.dismiss': '关闭',
         'chip.stale': '改写后草稿又被修改，撤销会覆盖你的改动。',
+        'ask.heading': '先回答几个问题',
+        'ask.intro': '能答的就答。跳过则按原稿直接改写。',
+        'ask.loading': '正在找出会改变结果的问题…',
+        'ask.why': '为什么问：{why}',
+        'ask.answerPlaceholder': '可选。用你自己的话回答。',
+        'ask.rewriteWithAnswers': '按这些回答改写',
+        'ask.skip': '跳过，直接改写',
+        'ask.stale': '草稿在这些问题出现后被改动了。请关闭后重新提问。',
       },
     }
 
@@ -264,6 +280,13 @@ window.__ModuleLoader__.load({
         referencesUnsupported: false,
         chip: null,
         route: null,
+        /** Socratic questions from an ask round: `[{ question, why }]`. */
+        questions: [],
+        /** One answer per question, same order; blank entries are never sent. */
+        answers: [],
+        /** Draft and revision the questions were asked about; a change makes them stale. */
+        askSource: '',
+        askRev: 0,
       }
       const listeners = new Set()
       return {
@@ -290,9 +313,130 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Ask the Socratic questions for one draft. Never touches the composer: it
+     * only fills the panel's `asking` state. Any failure ends the round quietly,
+     * so the person can still rewrite straight away.
+     * @param {ReturnType<typeof createStore>} store - shared store.
+     * @param {{ text: string, rev: number, sessionId?: string, route?: any }} request - the draft snapshot and route.
+     */
+    async function runAsk(store, request) {
+      cancelRequest()
+      const controller = new AbortController()
+      activeRequest = controller
+      store.set({
+        phase: 'asking',
+        askSource: request.text,
+        askRev: request.rev,
+        questions: [],
+        answers: [],
+        text: '',
+        references: [],
+        meta: null,
+        error: null,
+        errorCode: null,
+        applyError: null,
+        route: request.route === undefined ? null : request.route,
+      })
+      try {
+        const response = await fetch(ROUTE, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            mode: 'ask',
+            text: request.text,
+            sessionId: request.sessionId,
+            ...(request.route === null || request.route === undefined ? {} : {
+              provider: request.route.provider,
+              model: request.route.model,
+              ...(typeof request.route.reasoningEffort === 'string' ? { reasoningEffort: request.route.reasoningEffort } : {}),
+            }),
+          }),
+          signal: controller.signal,
+        })
+        // The route streams NDJSON (one JSON frame per line). Read the whole body
+        // and keep the last terminal frame; a host error must stay visible.
+        const body = await response.text()
+        if (activeRequest !== controller) return
+        const frames = readFrames(body)
+        const terminal = frames.length === 0 ? undefined : frames[frames.length - 1]
+        if (terminal !== undefined && terminal.type === 'error') {
+          store.set({
+            phase: 'error',
+            errorCode: typeof terminal.code === 'string' ? terminal.code : 'model-failed',
+            error: typeof terminal.message === 'string' ? terminal.message : null,
+            questions: [], answers: [], askSource: '',
+            text: '', references: [], meta: null,
+          })
+          return
+        }
+        if (!response.ok && terminal === undefined) {
+          store.set({
+            phase: 'error',
+            errorCode: 'http-failed',
+            error: `The question round failed with status ${response.status}.`,
+            questions: [], answers: [], askSource: '',
+            text: '', references: [], meta: null,
+          })
+          return
+        }
+        const questions = readQuestions(terminal)
+        if (questions.length === 0) {
+          store.set({ phase: 'idle', questions: [], answers: [], askSource: '' })
+          return
+        }
+        store.set({ phase: 'asking', questions, answers: questions.map(() => '') })
+      } catch (error) {
+        if (controller.signal.aborted) {
+          if (activeRequest === null || activeRequest === controller) {
+            store.set({ phase: 'idle', questions: [], answers: [], askSource: '' })
+          }
+          return
+        }
+        store.set({ phase: 'idle', questions: [], answers: [], askSource: '' })
+      } finally {
+        if (activeRequest === controller) activeRequest = null
+      }
+    }
+
+    /**
+     * Split an NDJSON body into its parsed frames, in order. Lines that do not
+     * parse are skipped; the terminal frame is decided by the caller.
+     * @param {string} body - the raw response text.
+     * @returns {any[]} the parsed frames.
+     */
+    function readFrames(body) {
+      const frames = []
+      for (const line of String(body).split('\n')) {
+        const trimmed = line.trim()
+        if (trimmed === '') continue
+        try { frames.push(JSON.parse(trimmed)) } catch { /* skip a bad line */ }
+      }
+      return frames
+    }
+
+    /**
+     * Read the ask response into `[{ question, why }]`. Malformed output yields
+     * none, which only skips the round.
+     * @param {unknown} payload - the parsed JSON body.
+     * @returns {{ question: string, why: string }[]}
+     */
+    function readQuestions(payload) {
+      if (payload === null || typeof payload !== 'object') return []
+      const list = Array.isArray(payload.questions) ? payload.questions : []
+      return list
+        .filter(item => item !== null && typeof item === 'object'
+          && typeof item.question === 'string' && item.question.trim() !== '')
+        .slice(0, 3)
+        .map(item => ({
+          question: item.question.slice(0, 300),
+          why: typeof item.why === 'string' ? item.why.slice(0, 300) : '',
+        }))
+    }
+
+    /**
      * Stream one rewrite into the store.
      * @param {ReturnType<typeof createStore>} store - shared store.
-     * @param {{ text: string, rev: number, intent: string, sessionId?: string, route?: any, references?: any[] }} request - draft snapshot, optional intent, and the reference ranges the Host replaces.
+     * @param {{ text: string, rev: number, intent: string, sessionId?: string, route?: any, references?: any[], answers?: string[] }} request - draft snapshot, optional intent, the reference ranges the Host replaces, and any answers to the ask round.
      */
     async function runRewrite(store, request) {
       cancelRequest()
@@ -317,10 +461,12 @@ window.__ModuleLoader__.load({
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({
+            mode: 'compose',
             text: request.text,
             intent: request.intent,
             sessionId: request.sessionId,
             ...(references.length === 0 ? {} : { references }),
+            ...(Array.isArray(request.answers) && request.answers.length > 0 ? { answers: request.answers } : {}),
             ...(request.route === null || request.route === undefined ? {} : {
               provider: request.route.provider,
               model: request.route.model,
@@ -535,13 +681,11 @@ window.__ModuleLoader__.load({
           disabled,
           onMouseDown: event => { event.preventDefault() },
           onClick: () => {
-            void runRewrite(store, {
+            void runAsk(store, {
               text: draft,
               rev,
-              intent: '',
               sessionId,
               route: routeOf(sessionId),
-              references: requestReferences(input),
             })
           },
         },
@@ -633,8 +777,82 @@ window.__ModuleLoader__.load({
       const draft = input && typeof input.draft === 'string' ? input.draft : ''
       const rev = input && typeof input.draftRev === 'number' ? input.draftRev : 0
       const busy = input !== undefined && BUSY_PHASES.has(input.phase)
+      // Close the question round without touching the draft: abort, then reset.
+      const cancelAsk = () => {
+        cancelRequest()
+        store.set({ phase: 'idle', questions: [], answers: [], askSource: '', text: '', references: [], meta: null, error: null, errorCode: null, applyError: null })
+      }
 
       if (snapshot.phase === 'idle' || snapshot.phase === 'applied') return h(Style)
+
+      // The question round: the draft and its revision are untouched here; the
+      // answers live only in the store. A draft change since the questions
+      // arrived makes them stale, so the person asks again.
+      if (snapshot.phase === 'asking') {
+        const askStale = rev !== snapshot.askRev || draft !== snapshot.askSource
+        const ready = draft.trim() !== '' && !askStale
+        const answersBlock = snapshot.questions.length === 0
+          ? h('div', { className: 'dsh-spe-note', role: 'status' }, t('ask.loading'))
+          : snapshot.questions.map((item, index) => h('div', { key: index, className: 'dsh-spe-row' },
+            h('div', null,
+              h('div', { className: 'dsh-spe-label' }, item.question),
+              item.why === '' ? null : h('div', { className: 'dsh-spe-note' }, t('ask.why', { why: item.why })),
+              h('input', {
+                className: 'dsh-spe-input',
+                value: snapshot.answers[index] === undefined ? '' : snapshot.answers[index],
+                placeholder: t('ask.answerPlaceholder'),
+                'aria-label': item.question,
+                onChange: event => {
+                  const next = snapshot.answers.slice()
+                  next[index] = event.currentTarget.value
+                  store.set({ answers: next })
+                },
+                onKeyDown: event => {
+                  if (event.key === 'Escape') { event.stopPropagation(); cancelAsk() }
+                },
+              }))))
+        const send = answers => {
+          if (!ready) return
+          void runRewrite(store, {
+            text: draft,
+            rev,
+            intent: '',
+            sessionId,
+            route: routeOf(sessionId),
+            references: requestReferences(input),
+            ...(answers === undefined ? {} : { answers }),
+          })
+        }
+        return h(React.Fragment, null,
+          h(Style),
+          h('div', {
+            className: 'dsh-spe-panel',
+            role: 'group',
+            'aria-label': t('panel.title'),
+            onKeyDown: event => { if (event.key === 'Escape') { event.stopPropagation(); cancelAsk() } },
+          },
+            h(Style),
+            h('div', { className: 'dsh-spe-head' },
+              h('strong', null, t('panel.title')),
+              h('span', null, t('ask.heading'))),
+            h('div', { className: 'dsh-spe-note' }, t('ask.intro')),
+            answersBlock,
+            askStale ? h('div', { className: 'dsh-spe-note', role: 'status' }, t('ask.stale')) : null,
+            h('div', { className: 'dsh-spe-row' },
+              h('button', {
+                type: 'button',
+                className: 'dsh-spe-act dsh-spe-apply',
+                disabled: !ready || snapshot.questions.length === 0,
+                onClick: () => send(snapshot.answers.map(answer => answer.trim()).filter(answer => answer !== '')),
+              }, t('ask.rewriteWithAnswers')),
+              h('button', {
+                type: 'button',
+                className: 'dsh-spe-act',
+                disabled: !ready,
+                onClick: () => send(undefined),
+              }, t('ask.skip')),
+              h('button', { type: 'button', className: 'dsh-spe-act', onClick: cancelAsk }, t('panel.close')))))
+      }
 
       const stale = snapshot.phase === 'ready' && (rev !== snapshot.sourceRev || busy)
       // The fallback is "not offered": once the chip round trip has failed this
