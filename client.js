@@ -75,10 +75,10 @@ window.__ModuleLoader__.load({
         'chip.dismiss': 'Dismiss',
         'chip.stale': 'The draft changed since this rewrite, so undo would overwrite your edits.',
         'ask.heading': 'A few questions first',
-        'ask.intro': 'Answer what you can. Skip sends your draft to be rewritten as it is.',
+        'ask.intro': 'Answer what you can; every answer is optional. Skip sends your draft to be rewritten as it is.',
         'ask.loading': 'Finding the questions that would change the result…',
         'ask.why': 'Why this matters: {why}',
-        'ask.answerPlaceholder': 'Optional. Your answer, in your own words.',
+        'ask.answerPlaceholder': 'Your answer',
         'ask.rewriteWithAnswers': 'Rewrite with these answers',
         'ask.skip': 'Skip, just rewrite',
         'ask.stale': 'The draft changed after these questions arrived. Close and ask again.',
@@ -121,10 +121,10 @@ window.__ModuleLoader__.load({
         'chip.dismiss': '关闭',
         'chip.stale': '改写后草稿又被修改，撤销会覆盖你的改动。',
         'ask.heading': '先回答几个问题',
-        'ask.intro': '能答的就答。跳过则按原稿直接改写。',
+        'ask.intro': '能答的就答，每一题都可以不答。跳过则按原稿直接改写。',
         'ask.loading': '正在找出会改变结果的问题…',
         'ask.why': '为什么重要：{why}',
-        'ask.answerPlaceholder': '可选。用你自己的话回答。',
+        'ask.answerPlaceholder': '你的回答',
         'ask.rewriteWithAnswers': '按这些回答改写',
         'ask.skip': '跳过，直接改写',
         'ask.stale': '草稿在这些问题出现后被改动了。请关闭后重新提问。',
@@ -383,7 +383,17 @@ window.__ModuleLoader__.load({
         }
         const questions = readQuestions(terminal)
         if (questions.length === 0) {
+          // A clear draft: nothing to ask. Compose now, so the person gets a preview
+          // and Apply instead of a silent return to idle.
           store.set({ phase: 'idle', questions: [], answers: [], askSource: '' })
+          void runRewrite(store, {
+            text: request.text,
+            rev: request.rev,
+            intent: '',
+            sessionId: request.sessionId,
+            route: request.route,
+            references: request.references,
+          })
           return
         }
         store.set({ phase: 'asking', questions, answers: questions.map(() => '') })
@@ -703,6 +713,7 @@ window.__ModuleLoader__.load({
               rev,
               sessionId,
               route: routeOf(sessionId),
+              references: requestReferences(input),
             })
           },
         },

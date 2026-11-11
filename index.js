@@ -69,9 +69,17 @@ export const ASK_PROMPT = [
   'the outcome, the check that shows it worked, the boundary of what not to touch,',
   'and any ambiguity where a wrong reading changes the result.',
   '',
+  'First classify the draft: a task (asks for work to be done), a question about the',
+  'app or about previous work, a follow-up, or small talk. Ask questions that fit',
+  'its kind. For a task, ask about the outcome, the check that shows it worked, or',
+  'the boundary. For a question about what changed or what happened, ask what the',
+  'person is trying to find out, never what must not change. Never ask a boundary',
+  'question of a draft that only asks something.',
+  '',
   'Ask at most three questions. Each is one line, answerable in a line, and never',
   'asks what the draft already says. Each has a one-line "why": what the answer',
-  'changes in the prompt.',
+  'changes in the prompt. Returning an empty array is correct when nothing is',
+  'missing: every unneeded question is a tax on the person.',
   '',
   'Where the choices are genuinely few, add up to three "suggestions": short answers',
   'a person would pick, each at most 40 characters. Do not add suggestions for open',
@@ -821,7 +829,11 @@ function readAnswers(value) {
 export function parseQuestions(raw, draft) {
   const found = []
   const text = typeof raw === 'string' ? raw : ''
-  for (const item of questionItems(text)) {
+  const items = questionItems(text)
+  // A parseable empty array is the model saying nothing is missing: zero questions,
+  // not a fallback. Only unparseable output gets the fallback below.
+  if (items !== null && items.length === 0) return []
+  for (const item of items ?? []) {
     if (item === null || typeof item !== 'object') continue
     const question = typeof item.question === 'string' ? item.question.trim() : ''
     const why = typeof item.why === 'string' ? item.why.trim() : ''
@@ -876,7 +888,7 @@ function readSuggestions(value) {
  */
 function questionItems(text) {
   const start = text.search(/[[{]/u)
-  if (start === -1) return []
+  if (start === -1) return null
   const body = text.slice(start)
   try {
     const parsed = JSON.parse(body.slice(0, body.lastIndexOf(body.trimEnd().slice(-1)) + 1))
@@ -885,7 +897,8 @@ function questionItems(text) {
   } catch {
     // Fall through to the truncated-array recovery below.
   }
-  // Recover each complete top-level object from a truncated array.
+  // Recover each complete top-level object from a truncated array. Returns null
+  // when nothing parses at all, so the caller can tell that from an empty array.
   const items = []
   let depth = 0
   let inString = false
@@ -915,7 +928,7 @@ function questionItems(text) {
       }
     }
   }
-  return items
+  return items.length > 0 ? items : null
 }
 
 /**
