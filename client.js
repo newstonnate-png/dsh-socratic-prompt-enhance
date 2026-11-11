@@ -77,7 +77,7 @@ window.__ModuleLoader__.load({
         'ask.heading': 'A few questions first',
         'ask.intro': 'Answer what you can. Skip sends your draft to be rewritten as it is.',
         'ask.loading': 'Finding the questions that would change the result…',
-        'ask.why': 'Why: {why}',
+        'ask.why': 'Why this matters: {why}',
         'ask.answerPlaceholder': 'Optional. Your answer, in your own words.',
         'ask.rewriteWithAnswers': 'Rewrite with these answers',
         'ask.skip': 'Skip, just rewrite',
@@ -123,7 +123,7 @@ window.__ModuleLoader__.load({
         'ask.heading': '先回答几个问题',
         'ask.intro': '能答的就答。跳过则按原稿直接改写。',
         'ask.loading': '正在找出会改变结果的问题…',
-        'ask.why': '为什么问：{why}',
+        'ask.why': '为什么重要：{why}',
         'ask.answerPlaceholder': '可选。用你自己的话回答。',
         'ask.rewriteWithAnswers': '按这些回答改写',
         'ask.skip': '跳过，直接改写',
@@ -287,6 +287,8 @@ window.__ModuleLoader__.load({
         /** Draft and revision the questions were asked about; a change makes them stale. */
         askSource: '',
         askRev: 0,
+        /** A suggestion chip armed over typed text: `index:chip`, cleared by the second click. */
+        pendingChip: null,
       }
       const listeners = new Set()
       return {
@@ -430,6 +432,9 @@ window.__ModuleLoader__.load({
         .map(item => ({
           question: item.question.slice(0, 300),
           why: typeof item.why === 'string' ? item.why.slice(0, 300) : '',
+          suggestions: Array.isArray(item.suggestions)
+            ? item.suggestions.filter(x => typeof x === 'string' && x.trim() !== '').slice(0, 3).map(x => x.slice(0, 60))
+            : [],
         }))
     }
 
@@ -623,7 +628,16 @@ window.__ModuleLoader__.load({
       '.dsh-spe-act:disabled{opacity:.45;cursor:default}',
       '.dsh-spe-act:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dsh-spe-act.dsh-spe-apply{border-color:transparent;background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-bg-base)}',
-      '.dsh-spe-input{flex:1;min-width:150px;box-sizing:border-box;font:inherit;font-size:12px;padding:6px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);outline:none}',
+      '.dsh-spe-input{flex:1 1 100%;min-width:0;width:100%;box-sizing:border-box;font:inherit;font-size:13px;padding:8px 10px;border-radius:8px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);outline:none}',
+      '.dsh-spe-qa{display:flex;flex-direction:column;gap:6px}',
+      '.dsh-spe-question{font-size:13px;line-height:1.4;font-weight:400;color:var(--dsw-alias-label-primary)}',
+      '.dsh-spe-help{font-size:12px;line-height:1.45;color:var(--dsw-alias-label-secondary)}',
+      '.dsh-spe-warn{font-size:12px;line-height:1.45;color:var(--dsw-alias-state-warn-primary)}',
+      '.dsh-spe-chips{display:flex;flex-wrap:wrap;gap:6px}',
+      '.dsh-spe-suggest{font:inherit;font-size:12px;line-height:1;padding:5px 10px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);cursor:pointer}',
+      '.dsh-spe-suggest:hover{color:var(--dsw-alias-label-primary)}',
+      '.dsh-spe-suggest[aria-pressed="true"]{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-label-primary)}',
+      '.dsh-spe-suggest:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:1px}',
       '.dsh-spe-input:focus{border-color:var(--dsw-alias-brand-primary)}',
       '.dsh-spe-note{font-size:12px;line-height:1.45;color:var(--dsw-alias-state-warn-primary)}',
       '.dsh-spe-error{font-size:12px;line-height:1.45;color:var(--dsw-alias-state-error-primary)}',
@@ -795,11 +809,11 @@ window.__ModuleLoader__.load({
         const askStale = rev !== snapshot.askRev || draft !== snapshot.askSource
         const ready = draft.trim() !== '' && !askStale
         const answersBlock = snapshot.questions.length === 0
-          ? h('div', { className: 'dsh-spe-note', role: 'status' }, t('ask.loading'))
-          : snapshot.questions.map((item, index) => h('div', { key: index, className: 'dsh-spe-row' },
+          ? h('div', { className: 'dsh-spe-help', role: 'status' }, t('ask.loading'))
+          : snapshot.questions.map((item, index) => h('div', { key: index, className: 'dsh-spe-qa' },
             h('div', null,
-              h('div', { className: 'dsh-spe-label' }, item.question),
-              item.why === '' ? null : h('div', { className: 'dsh-spe-note' }, t('ask.why', { why: item.why })),
+              h('div', { className: 'dsh-spe-question' }, item.question),
+              item.why === '' ? null : h('div', { className: 'dsh-spe-help' }, t('ask.why', { why: item.why })),
               h('input', {
                 className: 'dsh-spe-input',
                 value: snapshot.answers[index] === undefined ? '' : snapshot.answers[index],
@@ -813,7 +827,30 @@ window.__ModuleLoader__.load({
                 onKeyDown: event => {
                   if (event.key === 'Escape') { event.stopPropagation(); cancelAsk() }
                 },
-              }))))
+              }),
+              (item.suggestions || []).length === 0 ? null : h('div', { className: 'dsh-spe-chips' },
+                item.suggestions.map((text, chip) => {
+                  const current = snapshot.answers[index] === undefined ? '' : snapshot.answers[index]
+                  const active = current === text
+                  return h('button', {
+                    key: chip,
+                    type: 'button',
+                    className: 'dsh-spe-suggest',
+                    'aria-pressed': active ? 'true' : 'false',
+                    onClick: () => {
+                      const next = snapshot.answers.slice()
+                      // Clicking the active chip clears the field.
+                      if (active) { next[index] = ''; store.set({ answers: next }); return }
+                      // Never overwrite typed text on the first click: arm it, and the second click replaces.
+                      if (current.trim() !== '' && snapshot.pendingChip !== `${index}:${chip}`) {
+                        store.set({ pendingChip: `${index}:${chip}` })
+                        return
+                      }
+                      next[index] = text
+                      store.set({ answers: next, pendingChip: null })
+                    },
+                  }, text)
+                })))))
         const send = answers => {
           if (!ready) return
           void runRewrite(store, {
@@ -838,14 +875,14 @@ window.__ModuleLoader__.load({
             h('div', { className: 'dsh-spe-head' },
               h('strong', null, t('panel.title')),
               h('span', null, t('ask.heading'))),
-            h('div', { className: 'dsh-spe-note' }, t('ask.intro')),
+            h('div', { className: 'dsh-spe-help' }, t('ask.intro')),
             answersBlock,
-            askStale ? h('div', { className: 'dsh-spe-note', role: 'status' }, t('ask.stale')) : null,
+            askStale ? h('div', { className: 'dsh-spe-warn', role: 'status' }, t('ask.stale')) : null,
             h('div', { className: 'dsh-spe-row' },
-              h('button', {
+              snapshot.questions.length === 0 ? null : h('button', {
                 type: 'button',
                 className: 'dsh-spe-act dsh-spe-apply',
-                disabled: !ready || snapshot.questions.length === 0,
+                disabled: !ready,
                 onClick: () => send(snapshot.answers.map(answer => answer.trim()).filter(answer => answer !== '')),
               }, t('ask.rewriteWithAnswers')),
               h('button', {

@@ -4,6 +4,28 @@ A manual pass over every behaviour the plugin claims. Run it after installing or
 after a change to either half. Restart DSH first: the Host half is only loaded at
 startup; a client change needs a page reload.
 
+**What the automated tests cannot see.** The node tests check the Host logic and
+the parsed data the panel receives. They cannot render the page, so they cannot
+see colour, type, spacing, truncation or layout. A few string assertions pin the
+markup classes the panel uses, but a class being present does not mean the page
+looks right. **The visual pass below is the only guard for styling.** Do not treat
+a green suite as evidence that the panel looks correct.
+
+Check the panel at three widths (narrow, about 390 px; medium, about 760 px; wide,
+about 1280 px) and in both light and dark themes. Look for:
+
+- Question text is in normal case, not uppercase, and not letter-spaced.
+- Informational text (intro, loading line, *Why:* line) is in a muted colour, not
+  the warning colour. Warning colour appears only for a stale draft or an error.
+- The answer field is readable: its placeholder is not cut off, and it is not a
+  pill-shaped tag.
+- *Rewrite with these answers* is absent until at least one question has arrived.
+  *Skip, just rewrite* and *Close* are there from the start.
+- Suggestion chips appear under an answer field where the model offered them, and
+  clicking a chip fills that field without overwriting text the person already
+  typed.
+- The *Why:* line is visibly subordinate to its question.
+
 1. **Seat.** With a Session open and a non-empty draft, a sparkle sits immediately
    left of Send. Hovering it reads *Improve this prompt*.
 2. **Preview.** Click it: the panel opens above the composer, names the route it

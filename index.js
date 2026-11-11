@@ -70,11 +70,15 @@ export const ASK_PROMPT = [
   'and any ambiguity where a wrong reading changes the result.',
   '',
   'Ask at most three questions. Each is one line, answerable in a line, and never',
-  'asks what the draft already says. Prefer concrete options where the answer',
-  'space is small. Each has a one-line "why": what the answer changes in the prompt.',
+  'asks what the draft already says. Each has a one-line "why": what the answer',
+  'changes in the prompt.',
+  '',
+  'Where the choices are genuinely few, add up to three "suggestions": short answers',
+  'a person would pick, each at most 40 characters. Do not add suggestions for open',
+  'questions, and do not phrase them as categories.',
   '',
   'Output only a JSON array and nothing else:',
-  '[{"question": "...", "why": "..."}]',
+  '[{"question": "...", "why": "...", "suggestions": ["..."]}]',
 ].join('\n')
 
 /**
@@ -816,30 +820,102 @@ function readAnswers(value) {
  */
 export function parseQuestions(raw, draft) {
   const found = []
-  const start = typeof raw === 'string' ? raw.indexOf('[') : -1
-  const end = typeof raw === 'string' ? raw.lastIndexOf(']') : -1
-  if (start !== -1 && end > start) {
-    try {
-      const parsed = JSON.parse(raw.slice(start, end + 1))
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item === null || typeof item !== 'object') continue
-          const question = typeof item.question === 'string' ? item.question.trim() : ''
-          const why = typeof item.why === 'string' ? item.why.trim() : ''
-          if (question === '' || question.length > MAX_QUESTION_CHARS) continue
-          found.push({ question, why: why.slice(0, MAX_QUESTION_CHARS) })
-          if (found.length === MAX_QUESTIONS) break
-        }
-      }
-    } catch {
-      // Malformed output degrades to the fallback below.
-    }
+  const text = typeof raw === 'string' ? raw : ''
+  for (const item of questionItems(text)) {
+    if (item === null || typeof item !== 'object') continue
+    const question = typeof item.question === 'string' ? item.question.trim() : ''
+    const why = typeof item.why === 'string' ? item.why.trim() : ''
+    if (question === '' || question.length > MAX_QUESTION_CHARS) continue
+    const entry = { question, why: why.slice(0, MAX_QUESTION_CHARS) }
+    const suggestions = readSuggestions(item.suggestions)
+    if (suggestions.length > 0) entry.suggestions = suggestions
+    found.push(entry)
+    if (found.length === MAX_QUESTIONS) break
   }
   if (found.length > 0) return found
-  return [{
-    question: 'What should the agent do, and how will you know it worked?',
-    why: `The draft "${String(draft).trim().slice(0, 80)}" does not state the outcome yet.`,
-  }]
+  // Fixed wording only: never the draft, which would be read back truncated.
+  const fallback = FALLBACK_QUESTIONS[String(draft ?? '').trim().length % FALLBACK_QUESTIONS.length]
+  return [fallback]
+}
+
+/** Fixed fallback questions; chosen by draft length so the wording varies without quoting the draft. */
+const FALLBACK_QUESTIONS = [
+  { question: 'What outcome would show this worked?', why: 'The rewrite states what done looks like.' },
+  { question: 'How will you check that it is finished?', why: 'The rewrite names the check the agent should run.' },
+  { question: 'What must stay exactly as it is?', why: 'The rewrite states the boundary the agent should not cross.' },
+]
+
+/** Suggestions: at most three, each at most 40 characters; anything else is dropped, never invented. */
+const MAX_SUGGESTIONS = 3
+const MAX_SUGGESTION_CHARS = 40
+
+/**
+ * Read a question's suggestions, keeping only short non-empty strings.
+ * @param {unknown} value - the suggestions field, possibly missing.
+ * @returns {string[]} zero to three suggestions.
+ */
+function readSuggestions(value) {
+  if (!Array.isArray(value)) return []
+  const kept = []
+  for (const item of value) {
+    if (typeof item !== 'string') continue
+    const trimmed = item.trim()
+    if (trimmed === '' || trimmed.length > MAX_SUGGESTION_CHARS) continue
+    kept.push(trimmed)
+    if (kept.length === MAX_SUGGESTIONS) break
+  }
+  return kept
+}
+
+/**
+ * Pull question objects out of the model output. Accepts a JSON array, a lone
+ * object, and an array truncated before its closing bracket (the complete objects
+ * before the cut still parse). Prose or a fence around the JSON is ignored.
+ * @param {string} text - the accumulated ask answer.
+ * @returns {unknown[]} candidate question objects, in order.
+ */
+function questionItems(text) {
+  const start = text.search(/[[{]/u)
+  if (start === -1) return []
+  const body = text.slice(start)
+  try {
+    const parsed = JSON.parse(body.slice(0, body.lastIndexOf(body.trimEnd().slice(-1)) + 1))
+    if (Array.isArray(parsed)) return parsed
+    if (parsed !== null && typeof parsed === 'object') return [parsed]
+  } catch {
+    // Fall through to the truncated-array recovery below.
+  }
+  // Recover each complete top-level object from a truncated array.
+  const items = []
+  let depth = 0
+  let inString = false
+  let escaped = false
+  let objectStart = -1
+  for (let index = 0; index < body.length; index += 1) {
+    const char = body[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (char === '\\') escaped = true
+      else if (char === '"') inString = false
+      continue
+    }
+    if (char === '"') inString = true
+    else if (char === '{') {
+      if (depth === 0) objectStart = index
+      depth += 1
+    } else if (char === '}' && depth > 0) {
+      depth -= 1
+      if (depth === 0 && objectStart !== -1) {
+        try {
+          items.push(JSON.parse(body.slice(objectStart, index + 1)))
+        } catch {
+          // A malformed object is skipped; the rest still counts.
+        }
+        objectStart = -1
+      }
+    }
+  }
+  return items
 }
 
 /**
