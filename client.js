@@ -479,12 +479,15 @@ window.__ModuleLoader__.load({
           // Refusals before the stream are still plain JSON with an HTTP status.
           let payload
           try { payload = await response.json() } catch { payload = undefined }
+          const refused = response.status >= 400 && response.status < 500
           store.set({
             phase: 'error',
-            errorCode: payload && typeof payload.code === 'string' ? payload.code : 'http-failed',
+            errorCode: payload && typeof payload.code === 'string' ? payload.code : (refused ? 'http-refused' : 'http-failed'),
+            // A refusal with no host message stays null, so the panel words it from the dictionary.
             error: payload && typeof payload.message === 'string'
               ? payload.message
-              : `The rewrite request failed with status ${response.status}.`,
+              : refused ? null : `The rewrite request failed with status ${response.status}.`,
+            errorStatus: response.status,
             text: '',
             references: [],
             meta: null,
@@ -1060,7 +1063,9 @@ window.__ModuleLoader__.load({
         const message = EMPTY_RESULT_CODES.has(snapshot.errorCode)
           ? t('panel.emptyResult')
           : snapshot.errorCode === 'reference-lost' ? t('panel.chipsLost')
-            : snapshot.error !== null ? snapshot.error : t('panel.error')
+            // Checked before `error`: a refusal with no host message has error null.
+            : snapshot.errorCode === 'http-refused' ? `${t('panel.rejected')} (${snapshot.errorStatus})`
+              : snapshot.error !== null ? snapshot.error : t('panel.error')
         // A provider that demands the Session header and did not get one means the
         // Host half is older than this client build: only a DSH restart reloads it.
         const hostOlder = typeof snapshot.error === 'string' && /MissingSessionID|x-opencode-session/u.test(snapshot.error)
