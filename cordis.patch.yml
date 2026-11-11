@@ -1,0 +1,15 @@
+# Loader row for the Socratic prompt enhance plugin. `insert` adds it once;
+# reinstalling the same package is refused by the plugin manager, so no matching
+# `override` is needed.
+- insert:
+    - id: dsh-socratic-prompt-enhance
+      name: 'dsh-socratic-prompt-enhance'
+      config:
+        # Leave both empty to use the model the Session is currently using.
+        # Setting both pins one route for the rewrite side call.
+        provider: ''
+        model: ''
+        # Output cap for one rewrite; a long draft needs more, a terse one less.
+        maxTokens: 1200
+        # Refuse drafts above this many characters instead of paying for them.
+        maxDraftChars: 8000
