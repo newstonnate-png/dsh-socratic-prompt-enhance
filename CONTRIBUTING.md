@@ -41,6 +41,12 @@ node --test
 Run the tests before submitting. If you add behaviour, add a test for it. Tests
 must be deterministic — no network, no model, no reliance on the clock.
 
+Run it with no argument, from the repository root. Passing a directory
+(`node --test test/`) is not equivalent: some Node versions treat that path as a
+module and fail without running anything. Read the reported `tests` count rather
+than the exit code alone, because a file that fails to load is a failure the exit
+code reports late.
+
 ## Code
 
 - Match the style of the file you are editing; small readable functions beat
