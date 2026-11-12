@@ -8,7 +8,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { handleRewrite } from '../index.js'
+import { handleRewrite, resolveRoute } from '../index.js'
 
 const OPTIONS = { config: {}, maxDraftChars: 8000, maxTokens: 1200, currentSelection: () => undefined }
 
@@ -124,4 +124,31 @@ test('route: a model failure in ask mode surfaces one error frame at status 200'
   assert.equal(errors.length, 1, 'exactly one error frame')
   assert.equal(errors[0].code, 'model-failed')
   assert.equal(frames.filter(frame => frame.type === 'done').length, 0, 'no done after the error')
+})
+
+// ------------------------------------------------ route precedence branches
+// A pin counts only when provider and model are both set: a half-filled pin is
+// "no pin", so the request or session route wins. Kept beside the route tests
+// because they exercise the same resolution the handler performs.
+
+const precedenceSession = () => ({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' })
+const precedencePin = { provider: 'pin-p', model: 'pin-m' }
+const precedenceRequested = { provider: 'req-p', model: 'req-m' }
+
+test('a full pin wins over the request and the session', () => {
+  assert.deepEqual(resolveRoute(precedencePin, precedenceRequested, precedenceSession), { provider: 'pin-p', model: 'pin-m' })
+})
+
+test('an empty pin falls through to the request, then the session', () => {
+  assert.deepEqual(resolveRoute({ provider: '', model: '' }, precedenceRequested, precedenceSession), precedenceRequested)
+  assert.deepEqual(resolveRoute({ provider: '', model: '' }, undefined, precedenceSession), precedenceSession())
+})
+
+test('a half-filled pin is treated as no pin, not as a broken route', () => {
+  assert.deepEqual(resolveRoute({ provider: 'pin-p', model: '' }, precedenceRequested, precedenceSession), precedenceRequested)
+  assert.deepEqual(resolveRoute({ provider: '', model: 'pin-m' }, undefined, precedenceSession), precedenceSession())
+})
+
+test('an empty pin with no request and no session route resolves to nothing', () => {
+  assert.equal(resolveRoute({ provider: '', model: '' }, undefined, () => undefined), undefined)
 })
