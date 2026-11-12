@@ -1184,9 +1184,16 @@ window.__ModuleLoader__.load({
       const snapshot = React.useSyncExternalStore(store.subscribe, store.get)
       const chip = snapshot.chip
       const draft = input !== undefined && typeof input.draft === 'string' ? input.draft : ''
-      // The chip is addressed to one exact draft: it disappears once that draft
-      // is sent or cleared, so a later undo can never resurrect an old message.
-      if (chip === null || input === undefined || draft.trim() === '') return h(Style)
+      // The chip is addressed to one exact draft. Ownership is decided here and
+      // the state is cleared in an effect, so render stays pure: a chip that is
+      // no longer owned is dropped from state, not merely hidden.
+      const owned = input !== undefined && draft.trim() !== ''
+        && (draft.trim() === chip?.baseline.text.trim() || draft.trim() === chip?.target.text.trim())
+      React.useEffect(() => {
+        if (chip === null) return
+        if (!owned) store.set({ chip: null })
+      }, [chip, owned, store])
+      if (chip === null || !owned) return h(Style)
       // Snapshots are semantic documents now, so the baseline text (chips
       // expanded) is exactly what the editor shows after the write.
       const clean = draft.trim() === chip.baseline.text.trim()
