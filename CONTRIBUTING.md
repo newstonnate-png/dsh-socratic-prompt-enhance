@@ -47,6 +47,13 @@ module and fail without running anything. Read the reported `tests` count rather
 than the exit code alone, because a file that fails to load is a failure the exit
 code reports late.
 
+The suite imports `index.js`, which imports `@deepseek-ai/schemastery` for the
+configuration schema. That package comes from the harness installation, not from
+this package, so it is not in `dependencies`. If the suite fails with
+`ERR_MODULE_NOT_FOUND` for an `@deepseek-ai/*` package, link your installation's
+`@deepseek-ai` scope into this package's `node_modules` — a linked install gets
+it at runtime, a plain checkout does not.
+
 ## Code
 
 - Match the style of the file you are editing; small readable functions beat
