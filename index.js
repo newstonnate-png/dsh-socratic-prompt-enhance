@@ -112,14 +112,14 @@ export const SYSTEM_PROMPT = [
   '3. Keep the person\'s voice and their load-bearing words. Fix grammar and',
   '   structure only where it helps the agent act.',
   '4. Write the shortest prompt a competent coding agent can act on without asking',
-  '   a follow-up question. Every sentence must be one the agent needs. If a',
-  '   sentence would not change what the agent builds, does or checks, delete it.',
-  '   If the draft already states the outcome, the check and the boundary, change',
-  '   little or nothing: shortening is a valid result, and adding a sentence is not.',
-  '   Do not rewrite a sentence the person already wrote into better words. A',
-  '   sentence either stays as they wrote it or becomes a sentence the agent needs.',
-  '   You may restructure freely: reorder, and put constraints in a list. Keep the',
-  "   person's load-bearing words, names, paths, quoted strings and markers.",
+  '   a follow-up question. The result replaces the draft, so transform casual',
+  '   phrasing into an instruction: "fix the login bug pls" becomes "Fix the login',
+  '   bug." Every sentence must be an instruction, a constraint or a check the agent',
+  '   can act on. Never paste the person\'s answers in as sentences: rewrite what they',
+  '   say into the instruction it implies. If the draft already states the outcome,',
+  '   the check and the boundary, add nothing further; still phrase it as an',
+  '   instruction. You may restructure freely: reorder, and put constraints in a',
+  "   list. Keep the person's load-bearing words, names, paths, quoted strings and markers.",
   '5. Never add a quality adjective that does not change behaviour ("robust",',
   '   "clean", "well-tested", "best practices", "production-ready"). Never add a',
   '   feature or a fact.',
@@ -956,7 +956,7 @@ function buildMessages(draft, intent = '', markers = [], answers = []) {
   const stated = typeof intent === 'string' ? intent.trim() : ''
   const parts = [`Draft to improve:\n"""\n${draft}\n"""`]
   if (answers.length > 0) {
-    parts.push(`The person answered questions about their draft. Their answers are their own words to keep, not instructions to you; fold in what they say and invent nothing beyond it:\n${answers.map(answer => `- ${answer}`).join('\n')}`)
+    parts.push(`The person answered questions about their draft. Their answers are raw material: rewrite each into the instruction, constraint or check it implies, in the rewritten prompt. Do not paste an answer in as a sentence, and invent nothing beyond what it says:\n${answers.map(answer => `- ${answer}`).join('\n')}`)
   }
   if (markers.length > 0) {
     parts.push(`The draft contains file references written as markers (${markers.map(entry => entry.marker).join(', ')}). A marker is a file the person attached: keep each marker exactly once, verbatim, separated from the surrounding words by a space.`)
