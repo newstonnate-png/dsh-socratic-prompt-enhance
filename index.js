@@ -19,6 +19,8 @@
  * @module dsh-socratic-prompt-enhance
  */
 
+import z from '@deepseek-ai/schemastery'
+
 /** Route path below `/api`; the browser posts to the leading-slash-free form. */
 export const ROUTE = '/api/dsh-socratic-prompt-enhance.rewrite'
 
@@ -1406,3 +1408,18 @@ export function apply(ctx, config = {}) {
 
 /** Services this plugin cannot start without. */
 export const inject = ['connection', 'llm']
+
+/**
+ * The row's config schema. Defaults must match cordis.patch.yml exactly: if they
+ * disagree, the page shows one value and the plugin runs another. Provider and
+ * model accept empty strings, meaning "inherit this Session's route". No enum:
+ * the picker supplies options from the live catalog, and a hardcoded list would
+ * rot. The fields are deliberately not `.volatile()`: an edit restarts the row,
+ * which is fine, and keeps `apply(ctx, config)` reading plain values.
+ */
+export const Config = z.object({
+  provider: z.string().default(''),
+  model: z.string().default(''),
+  maxTokens: z.natural().default(1200),
+  maxDraftChars: z.natural().default(8000),
+})
