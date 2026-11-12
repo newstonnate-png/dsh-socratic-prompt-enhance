@@ -74,6 +74,14 @@ window.__ModuleLoader__.load({
         'chip.redo': 'Redo',
         'chip.dismiss': 'Dismiss',
         'chip.stale': 'The draft changed since this rewrite, so undo would overwrite your edits.',
+        'model.inherit': 'Same as this chat',
+        'model.missing': '{name} (saved, not in the current list)',
+        'model.hint': 'Blank means the rewrite uses the model of the chat you are in.',
+        'model.loading': 'Loading the model list…',
+        'model.failed': 'The model list could not load. Enter a provider and a model instead.',
+        'model.providerLabel': 'Provider',
+        'model.modelLabel': 'Model',
+        'model.restartNote': 'Saving restarts the plugin. Your draft is not affected.',
         'ask.heading': 'A few questions first',
         'ask.intro': 'Answer what you can; every answer is optional. Skip sends your draft to be rewritten as it is.',
         'ask.loading': 'Finding the questions that would change the result…',
@@ -120,6 +128,14 @@ window.__ModuleLoader__.load({
         'chip.redo': '重做',
         'chip.dismiss': '关闭',
         'chip.stale': '改写后草稿又被修改，撤销会覆盖你的改动。',
+        'model.inherit': '与当前对话相同',
+        'model.missing': '{name}（已保存，但不在当前列表中）',
+        'model.hint': '留空则改写使用当前对话所用的模型。',
+        'model.loading': '正在加载模型列表…',
+        'model.failed': '无法加载模型列表。请改为填写服务商和模型。',
+        'model.providerLabel': '服务商',
+        'model.modelLabel': '模型',
+        'model.restartNote': '保存会重启本插件，你的草稿不受影响。',
         'ask.heading': '先回答几个问题',
         'ask.intro': '能答的就答，每一题都可以不答。跳过则按原稿直接改写。',
         'ask.loading': '正在找出会改变结果的问题…',
@@ -1229,6 +1245,136 @@ window.__ModuleLoader__.load({
 
     // -------------------------------------------------------------- activation
 
+    /**
+     * The model pin a saved config carries. A provider and a model are only ever
+     * meaningful as a pair: the Host resolves a pin only when both are set, so a
+     * half-filled pair reads as "no pin" there and must read the same here.
+     * @param {{ provider?: unknown, model?: unknown } | null | undefined} config - the saved values.
+     * @returns {{ provider: string, model: string } | null} the pin, or null for "Same as this chat".
+     */
+    function pinFromConfig(config) {
+      const provider = config && typeof config.provider === 'string' ? config.provider.trim() : ''
+      const model = config && typeof config.model === 'string' ? config.model.trim() : ''
+      if (provider === '' || model === '') return null
+      return { provider, model }
+    }
+
+    /**
+     * What a picker choice writes. "Same as this chat" writes both fields empty;
+     * a model writes both. Never one without the other.
+     * @param {{ provider: string, model: string } | null} pin - the chosen pin, or null.
+     * @returns {{ provider: string, model: string }} the two values to save.
+     */
+    function pinPayload(pin) {
+      return pin === null ? { provider: '', model: '' } : { provider: pin.provider, model: pin.model }
+    }
+
+    /**
+     * Build the picker's options from the live catalog. The first option is always
+     * "Same as this chat" and is selected when no pin is saved. A saved pin missing
+     * from the catalog is kept, flagged, and selected, so the choice is never hidden.
+     * @param {{ groups?: { id: string, name: string, models?: { id: string, name?: string }[] }[] } | null | undefined} catalog - the model catalog.
+     * @param {{ provider: string, model: string } | null} saved - the saved pin, or null.
+     * @returns {{ value: string, kind: 'inherit' | 'model' | 'missing', name: string, pin: { provider: string, model: string } | null, selected: boolean, missing: boolean }[]}
+     */
+    function buildPickerOptions(catalog, saved) {
+      // Only providers that can route right now; a provider in `failures` is never offered.
+      const routable = catalog && Array.isArray(catalog.routableProviders) ? new Set(catalog.routableProviders) : new Set()
+      const groups = catalog && Array.isArray(catalog.groups)
+        ? catalog.groups.filter(group => routable.has(group.id))
+        : []
+      const options = [{ value: 'inherit', kind: 'inherit', name: '', pin: null, selected: saved === null, missing: false }]
+      let found = false
+      for (const group of groups) {
+        for (const model of Array.isArray(group.models) ? group.models : []) {
+          const pin = { provider: group.id, model: model.id }
+          const selected = saved !== null && saved.provider === pin.provider && saved.model === pin.model
+          if (selected) found = true
+          options.push({
+            value: group.id + '/' + model.id,
+            kind: 'model',
+            name: (model.name || model.id) + ' · ' + (group.name || group.id),
+            pin,
+            selected,
+            missing: false,
+          })
+        }
+      }
+      if (saved !== null && !found) {
+        options.push({
+          value: saved.provider + '/' + saved.model,
+          kind: 'missing',
+          name: saved.model + ' · ' + saved.provider,
+          pin: saved,
+          selected: true,
+          missing: true,
+        })
+      }
+      return options
+    }
+
+    /**
+     * The plugin's own configuration page. The live catalog is not reachable from a
+     * plugin client through a public API, so this page takes the provider and the
+     * model as text. Both are saved together or not at all: a half pin is no pin.
+     * @param {{ t: (key: string) => string, form?: { state: { value?: any }, mutate: any } }} props - the page props.
+     */
+    function ModelFields(props) {
+      const { t, form, catalogOf } = props
+      const [catalog, setCatalog] = React.useState({ status: 'loading', value: null, reason: '' })
+      React.useEffect(() => {
+        let live = true
+        Promise.resolve()
+          .then(() => catalogOf())
+          .then(response => {
+            if (!live) return
+            if (response && response.ok) setCatalog({ status: 'ready', value: response.value, reason: '' })
+            else setCatalog({ status: 'failed', value: null, reason: response && response.error ? response.error.code + ': ' + response.error.message : '' })
+          })
+          .catch(error => { if (live) setCatalog({ status: 'failed', value: null, reason: String(error && error.message ? error.message : error) }) })
+        return () => { live = false }
+      }, [catalogOf])
+      // Read saved values only once the Host has accepted them: while loading they are undefined.
+      const saved = form && form.state && form.state.status === 'ready' ? pinFromConfig(form.state.value) : null
+      const [provider, setProvider] = React.useState(saved ? saved.provider : '')
+      const [model, setModel] = React.useState(saved ? saved.model : '')
+      const save = () => {
+        if (form === undefined) return
+        const pin = provider.trim() === '' || model.trim() === ''
+          ? null
+          : { provider: provider.trim(), model: model.trim() }
+        void form.mutate(pinPayload(pin))
+      }
+      if (catalog.status === 'loading') return h('div', { className: 'dsh-spe-help' }, t('model.loading'))
+      if (catalog.status === 'ready') {
+        const options = buildPickerOptions(catalog.value, saved)
+        const label = option => option.kind === 'inherit' ? t('model.inherit')
+          : option.kind === 'missing' ? t('model.missing', { name: option.name }) : option.name
+        const selectedValue = (options.find(option => option.selected) || options[0]).value
+        const choose = value => {
+          const option = options.find(entry => entry.value === value)
+          if (option === undefined || form === undefined) return
+          void form.mutate(pinPayload(option.pin))
+        }
+        return h('div', { className: 'dsh-spe-qa' },
+          h('label', { className: 'dsh-spe-question' }, t('model.modelLabel')),
+          h('select', { className: 'dsh-spe-input', value: selectedValue,
+            onChange: event => { choose(event.currentTarget.value) } },
+          options.map(option => h('option', { key: option.value, value: option.value }, label(option)))),
+          h('div', { className: 'dsh-spe-help' }, t('model.hint')),
+          h('div', { className: 'dsh-spe-help' }, t('model.restartNote')))
+      }
+      return h('div', { className: 'dsh-spe-qa' },
+        h('div', { className: 'dsh-spe-help' }, catalog.reason ? t('model.failed') + ' (' + catalog.reason + ')' : t('model.failed')),
+        h('div', { className: 'dsh-spe-help' }, t('model.hint')),
+        h('input', { className: 'dsh-spe-input', placeholder: t('model.providerLabel'), value: provider,
+          'aria-label': t('model.providerLabel'), onChange: event => { setProvider(event.currentTarget.value) } }),
+        h('input', { className: 'dsh-spe-input', placeholder: t('model.modelLabel'), value: model,
+          'aria-label': t('model.modelLabel'), onChange: event => { setModel(event.currentTarget.value) } }),
+        h('button', { type: 'button', className: 'dsh-spe-act dsh-spe-apply', onClick: save }, t('panel.apply')),
+        h('div', { className: 'dsh-spe-help' }, t('model.restartNote')))
+    }
+
     /** Build a translator over the Client locale service with an English fallback. */
     function makeTranslator(ctx) {
       let translate = (key, params) => fill(DICTS.en[key] || key, params)
@@ -1266,7 +1412,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'remote', 'remote.session'],
       apply(ctx) {
         const store = createStore()
         const t = makeTranslator(ctx)
@@ -1305,6 +1451,13 @@ window.__ModuleLoader__.load({
           id: 'dsh-socratic-prompt-enhance',
           order: 5,
         }, props => h(ProbeButton, Object.assign({}, props, { store, t, routeOf, seat: 'trailing' }))))
+        // The plugin's own configuration page, keyed by its row id. Field values come
+        // from the Host form; the catalog comes from the shared model directory.
+        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+          name: 'plugins.row.config',
+          id: 'dsh-socratic-prompt-enhance#dsh-socratic-prompt-enhance',
+          key: 'dsh-socratic-prompt-enhance#dsh-socratic-prompt-enhance',
+        }, props => props.view === 'page' ? h(ModelFields, { t, form: props.form, catalogOf: () => ctx.remote.session.modelCatalog() }) : null))
         // Fallback for a Harness that predates that seat: the right-hand group.
         // CSS hides this one whenever the trailing seat rendered.
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
