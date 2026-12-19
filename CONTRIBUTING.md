@@ -41,11 +41,10 @@ node --test
 Run the tests before submitting. If you add behaviour, add a test for it. Tests
 must be deterministic — no network, no model, no reliance on the clock.
 
-Run it with no argument, from the repository root. Passing a directory
-(`node --test test/`) is not equivalent: some Node versions treat that path as a
-module and fail without running anything. Read the reported `tests` count rather
-than the exit code alone, because a file that fails to load is a failure the exit
-code reports late.
+Run it with no argument from the repository root. On some Node versions,
+passing a directory such as `node --test test/` is treated as a module path and
+fails without running any tests. Check the reported test count as well as the
+exit status so a file that failed to load is not missed.
 
 The suite imports `index.js`, which imports `@deepseek-ai/schemastery` for the
 configuration schema. That package comes from the harness installation, not from

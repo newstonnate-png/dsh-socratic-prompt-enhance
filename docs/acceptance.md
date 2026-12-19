@@ -1,18 +1,12 @@
 # Acceptance checks
 
-A manual pass over every behaviour the plugin claims. Run it after installing or
-after a change to either half. Restart DSH first: the Host half is only loaded at
-startup; a client change needs a page reload.
+Use this checklist after installing the plugin or changing either half. Restart
+DSH after Host changes; reload the page after client changes.
 
-**What the automated tests cannot see.** The node tests check the Host logic and
-the parsed data the panel receives. They cannot render the page, so they cannot
-see colour, type, spacing, truncation or layout. A few string assertions pin the
-markup classes the panel uses, but a class being present does not mean the page
-looks right. **The visual pass below is the only guard for styling.** Do not treat
-a green suite as evidence that the panel looks correct.
-
-Check the panel at three widths (narrow, about 390 px; medium, about 760 px; wide,
-about 1280 px) and in both light and dark themes. Look for:
+Automated tests check Host logic and parsed panel data, but they do not render
+the page. Check the visual and interactive behavior at three widths (narrow,
+about 390 px; medium, about 760 px; wide, about 1280 px) and in both light and
+dark themes. Look for:
 
 - Question text is in normal case, not uppercase, and not letter-spaced.
 - Informational text (intro, loading line, *Why:* line) is in a muted colour, not
@@ -28,9 +22,9 @@ about 1280 px) and in both light and dark themes. Look for:
 
 1. **Seat.** With a Session open and a non-empty draft, a sparkle sits immediately
    left of Send. Hovering it reads *Improve this prompt*.
-2. **Preview.** Click it: the panel opens above the composer, names the route it
-   is using (`provider · model`), and the rewrite streams in. The draft in the
-   composer is unchanged.
+2. **Preview.** Click it: the panel opens above the composer and the rewrite
+   streams in. Once a terminal frame arrives, the panel names the route the Host
+   actually used (`provider · model`). The draft in the composer is unchanged.
 3. **Preview release.** Watch the result from the first frame. It stays empty
    until the opening words can no longer be a framing label, then grows one
    cumulative preview at a time; each preview extends the last. No preview ever
@@ -55,17 +49,20 @@ about 1280 px) and in both light and dark themes. Look for:
    aborted, the panel resets, and nothing appears in the other Session.
 10. **Empty draft.** With an empty composer the button is disabled and says so.
 11. **Busy composer.** While a message is being sent, the button is disabled.
-12. **No route.** With no model selected and no pinned route, the panel reports
-    that no route is available and leaves the draft alone.
+12. **No route.** With no live Session route and no installation default, the
+    panel reports that no route is available and leaves the draft alone.
 13. **Streaming shape.** The rewrite endpoint answers with
     `content-type: application/x-ndjson` and one JSON frame per line:
     cumulative `preview` frames, a `restart` before a marker repair when one is
     needed, and one terminating `done` or `error`.
-14. **The message alone.** Apply a rewrite of a deliberately vague draft such as
-    `make it better`. The result contains the message and nothing else: no
-    `Assumptions:` line, no "Here is the improved message:" preamble, no closing
-    "Let me know if…" offer. If the model answers with framing only, the panel
-    reports a failed rewrite and the draft is untouched.
+14. **The message alone, and actually improved.** Apply a rewrite of a
+    deliberately vague draft such as `fix the login bug pls`. The result
+    contains the message and nothing else: no `Assumptions:` line, no "Here is
+    the improved message:" preamble, no closing "Let me know if…" offer. It is
+    more actionable than a paraphrase: it states a concrete outcome, observable
+    requirements, testable done criteria and relevant verification without
+    inventing file names, APIs or product rules. If the model answers with
+    framing only, the panel reports a failed rewrite and the draft is untouched.
 15. **A broken marker fails safe.** In the preview, delete `⟦ref1⟧` and press
     Apply. Apply refuses and names the missing marker; Cancel leaves the draft
     untouched. A re-run repairs a dropped marker with one repair call and only
@@ -91,13 +88,21 @@ about 1280 px) and in both light and dark themes. Look for:
     still rewrites and applies.
 20. **Themes.** Repeat steps 1–5 in light and dark, and at a narrow window width
     where the composer's control row wraps.
+21. **Model inheritance and the settings flow.** Open the plugin's settings page
+    in Plugins: it has no provider or model picker. Select a non-default model
+    with the composer's model control or `/model`, then click the sparkle. The
+    rewrite succeeds on that Session's model and the panel echoes the actual
+    route. Repeat in a new Session before any selection has been recorded: it
+    uses the route the composer shows. Changing the model again in the composer
+    and pressing Refine or Retry uses the new route. **Settings → Models**
+    changes available providers/models, not a hidden plugin override.
 
-## Not covered by automation
+## Automated and manual coverage
 
-The unit tests cover the Host: request validation, prompt assembly, trailer
-parsing, normalisation, marker handling, the preview release rule, the seam
-events, route resolution and NDJSON framing. Rendering, focus, theming, the
-composer's own guards and the reference rebuild round trip are manual by design.
+Automated tests cover the Host: request validation, prompt assembly, trailer
+parsing, normalisation, marker handling, preview release, seam events, route
+resolution and NDJSON framing. Rendering, focus, theming, composer guards and the
+reference rebuild round trip are verified with this checklist.
 
 ## The interview: ask, answer, compose, apply, undo
 
@@ -150,8 +155,6 @@ L. **Session switch aborts the question round.** Start a round, switch Sessions.
    The round stops, the panel resets, and nothing appears in the other Session.
    **Draft unchanged** in the original Session.
 
-Automated coverage for the Host side of this flow is in `test/ask.test.mjs`
-(ask shape, no preview frames in ask mode, fallback question, bounds, hostile
-trailer). Steps A-L are manual: they exercise the panel, focus and the composer,
-which the suite does not load. The live model's wording is not verified by any
-step here; the recorded fixtures prove only the gates on recorded text.
+Automated coverage for the Host side of this flow is in `test/ask.test.mjs` (ask
+shape, no preview frames in ask mode, fallback question, bounds, and hostile
+trailer). Steps A-L exercise the panel, focus and composer manually.

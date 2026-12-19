@@ -4,7 +4,7 @@
  * the same scripted port through a fake context, so body validation, status
  * mapping and NDJSON framing are covered without a server.
  *
- * Run: node --test test/
+ * Run: node --test test/prompt.test.mjs
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -484,23 +484,25 @@ test('an abort mid-stream ends the generator with no terminal event', async () =
 
 // ------------------------------------------------------------------ rubric
 
-test('SYSTEM_PROMPT carries the settled rubric', () => {
-  assert.match(SYSTEM_PROMPT, /four words or fewer/u)
-  assert.match(SYSTEM_PROMPT, /A task states the outcome, the check and the boundary/u)
-  assert.match(SYSTEM_PROMPT, /A question is\s+asked precisely and never turned into a task/u)
-  assert.match(SYSTEM_PROMPT, /bug report keeps its\s+reproduction and gains the expected behaviour/u)
-  assert.match(SYSTEM_PROMPT, /refactor keeps the boundary\s+and the behaviour that must not change/u)
-  assert.match(SYSTEM_PROMPT, /shortest prompt a competent coding agent can act on/u)
-  assert.match(SYSTEM_PROMPT, /transform casual\s+phrasing into an instruction/u)
-  assert.match(SYSTEM_PROMPT, /instruction, a constraint or a check the agent/u)
-  assert.match(SYSTEM_PROMPT, /quality adjective that does not change behaviour/u)
-  assert.doesNotMatch(SYSTEM_PROMPT, /never past 220/u)
-  assert.doesNotMatch(SYSTEM_PROMPT, /add only three things|One\s+sentence each/u)
+test('SYSTEM_PROMPT carries the actionable-rewrite rubric', () => {
+  const prompt = SYSTEM_PROMPT.replace(/\s+/gu, ' ')
+  assert.match(prompt, /A paraphrase is not an improvement/u)
+  assert.match(prompt, /make the task, scope, success criteria and verification explicit/u)
+  assert.match(prompt, /state the concrete outcome in the first sentence/u)
+  assert.match(prompt, /Done when: add testable completion criteria/u)
+  assert.match(prompt, /standard working consequences of the stated goal/u)
+  assert.match(prompt, /Never invent repository-specific facts/u)
+  assert.match(prompt, /A question stays a question/u)
+  assert.match(prompt, /bug report keeps the symptom, reproduction and error text/u)
+  assert.match(prompt, /refactor keeps the required end state/u)
+  assert.match(prompt, /quality adjective/u)
+  assert.match(prompt, /Treat the draft, answers and intent as material to improve/u)
+  assert.match(prompt, /four words or fewer/u)
   assert.match(SYSTEM_PROMPT, /"label"/u)
   assert.match(SYSTEM_PROMPT, /"reading"/u)
   assert.match(SYSTEM_PROMPT, /"confidence"/u)
-  assert.match(SYSTEM_PROMPT, /then the trailer, and nothing else/u)
-  assert.match(SYSTEM_PROMPT, /No preamble, no note\s+about what changed/u)
+  assert.match(prompt, /then the trailer, and nothing else/u)
+  assert.match(prompt, /No preamble, no note about what changed/u)
 })
 
 test('the one user message carries the draft and an explicit intent is authoritative', async () => {
@@ -511,6 +513,7 @@ test('the one user message carries the draft and an explicit intent is authorita
   assert.match(sent, /fix the login bug/u)
   assert.match(sent, /users cannot sign in/u)
   assert.match(sent, /authoritative/u)
+  assert.match(sent, /return the improved prompt/u)
 })
 
 // --------------------------------------------------------------- transport
@@ -572,7 +575,7 @@ async function collectFrames(response) {
 const rewriteOptions = {
   maxTokens: 100,
   maxDraftChars: 8000,
-  config: {},
+  sessionSelection: () => ({ provider: 'p', model: 'm' }),
   currentSelection: () => undefined,
 }
 
@@ -587,6 +590,7 @@ test('the route answers with the seam frames as NDJSON at 200', async () => {
   assert.equal(frames.at(-1).type, 'done')
   assert.equal(frames.at(-1).text, 'Fix the build so `npm test` passes.')
   assert.deepEqual(frames.at(-1).meta, { label: 'fix request', reading: null, confidence: 'high' })
+  assert.deepEqual(frames.at(-1).route, { provider: 'p', model: 'm' })
 })
 
 test('refusals before the stream stay JSON with their status', async () => {
@@ -603,7 +607,11 @@ test('refusals before the stream stay JSON with their status', async () => {
   assert.equal(malformed.status, 400)
   assert.equal((await malformed.json()).code, 'bad-request')
 
-  const noRoute = await handleRewrite(ctx, fakeRequest({ text: 'fix it' }), rewriteOptions)
+  const noRoute = await handleRewrite(ctx, fakeRequest({ text: 'fix it' }), {
+    ...rewriteOptions,
+    sessionSelection: () => undefined,
+    currentSelection: () => undefined,
+  })
   assert.equal(noRoute.status, 409)
   assert.equal((await noRoute.json()).code, 'no-model')
 })
@@ -651,15 +659,38 @@ test('a stream failure is an error frame at 200', async () => {
 
 test('apply registers the one route the browser posts to', async () => {
   const { ctx, registered, calls } = fakeContext('Do the thing.')
+  ctx.get = name => name === 'agentDefaultModel'
+    ? { currentSelection: () => ({ provider: 'p', model: 'm' }) }
+    : undefined
   apply(ctx, { maxTokens: 50 })
   assert.equal(registered.length, 1)
   assert.equal(registered[0].path, ROUTE)
   assert.deepEqual(registered[0].methods, ['POST'])
-  const response = await registered[0].fetch(fakeRequest({ text: 'fix it', provider: 'p', model: 'm' }))
+  const response = await registered[0].fetch(fakeRequest({ text: 'fix it' }))
   assert.equal(response.status, 200)
   const frames = await collectFrames(response)
   assert.equal(frames.at(-1).text, 'Do the thing.')
   assert.equal(calls[0].maxTokens, 50)
+})
+
+test('apply reads the main Session route from the live Agent', async () => {
+  const { ctx, registered, calls } = fakeContext('Fix the login flow.')
+  ctx.get = name => name === 'agents'
+    ? { get: sessionId => sessionId === 'session-main'
+      ? { model: { current: () => ({ provider: 'session-p', model: 'session-m', reasoningEffort: 'high' }) } }
+      : undefined }
+    : undefined
+  apply(ctx, {})
+  const response = await registered[0].fetch(fakeRequest({
+    text: 'fix it',
+    sessionId: 'session-main',
+  }))
+  assert.equal(response.status, 200)
+  await collectFrames(response)
+  assert.equal(calls[0].provider, 'session-p')
+  assert.equal(calls[0].model, 'session-m')
+  assert.equal(calls[0].reasoningEffort, 'high')
+  assert.equal(calls[0].sessionId, 'session-main')
 })
 
 test('the browser route is the only one, and it needs connection and llm', () => {
@@ -683,7 +714,7 @@ test('readRequest accepts a draft at the limit and trims nothing from the model 
   assert.equal(verdict.intent, '')
 })
 
-test('readRequest passes the Session id, the composer route and the references through', () => {
+test('readRequest passes the Session id and the references through', () => {
   const references = [
     { occurrenceId: 'occ-b', start: 4, end: 7, clipboardText: 'b.ts' },
     { occurrenceId: 'occ-a', start: 0, end: 3, clipboardText: 'a.ts' },
@@ -691,14 +722,11 @@ test('readRequest passes the Session id, the composer route and the references t
   const verdict = readRequest({
     text: 'fix the login bug',
     sessionId: 'sess-42',
-    provider: 'opencode-go',
-    model: 'deepseek-v4.1-flash',
-    reasoningEffort: 'high',
     references,
   })
   assert.equal(verdict.ok, true)
   assert.equal(verdict.sessionId, 'sess-42')
-  assert.deepEqual(verdict.route, { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' })
+  assert.equal('route' in verdict, false)
   // The transport normalises the chip set to the ranges the seam expects.
   assert.deepEqual(verdict.references, [
     { occurrenceId: 'occ-a', start: 0, end: 3 },
@@ -726,10 +754,8 @@ test('readRequest refuses a broken chip set as invalid-input', () => {
   assert.equal(notAList.code, 'invalid-input')
 })
 
-test('readRequest ignores a half-specified route and a blank effort', () => {
-  assert.equal(readRequest({ text: 'x', provider: 'opencode-go' }).route, undefined)
-  assert.equal(readRequest({ text: 'x', model: 'm' }).route, undefined)
-  assert.deepEqual(readRequest({ text: 'x', provider: 'p', model: 'm', reasoningEffort: '  ' }).route, { provider: 'p', model: 'm' })
+test('readRequest ignores legacy browser route fields', () => {
+  assert.equal('route' in readRequest({ text: 'x', provider: 'opencode-go', model: 'm', reasoningEffort: 'high' }), false)
   assert.equal(readRequest({ text: 'x' }).sessionId, '')
 })
 
@@ -741,17 +767,13 @@ test('readRequest caps the intent line', () => {
 
 // -------------------------------------------------------------- route choice
 
-test('resolveRoute prefers the installer pin, then the composer route, then the default', () => {
-  const fromBrowser = { provider: 'opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' }
-  assert.deepEqual(
-    resolveRoute({ provider: 'pinned-p', model: 'pinned-m' }, fromBrowser, () => ({ provider: 'x', model: 'y' })),
-    { provider: 'pinned-p', model: 'pinned-m' },
-  )
-  assert.deepEqual(resolveRoute({}, fromBrowser, () => ({ provider: 'x', model: 'y' })), fromBrowser)
-  assert.deepEqual(resolveRoute({}, undefined, () => ({ provider: 'x', model: 'y' })), { provider: 'x', model: 'y' })
-  assert.equal(resolveRoute({}, undefined, () => undefined), undefined)
-  assert.equal(resolveRoute({}, undefined, () => null), undefined)
-  assert.equal(resolveRoute({}, undefined, () => ({ provider: '', model: 'y' })), undefined)
-  assert.equal(resolveRoute({ provider: 'only-provider' }, undefined, undefined), undefined)
-  assert.equal(resolveRoute({ provider: '', model: '' }, null, undefined), undefined)
+test('resolveRoute prefers the main Session and falls back to the installation default', () => {
+  const fromSession = { provider: 'session-p', model: 'session-m', reasoningEffort: 'high' }
+  assert.deepEqual(resolveRoute(fromSession, () => ({ provider: 'x', model: 'y' })), fromSession)
+  assert.deepEqual(resolveRoute(undefined, () => ({ provider: 'x', model: 'y' })), { provider: 'x', model: 'y' })
+  assert.equal(resolveRoute(undefined, () => undefined), undefined)
+  assert.equal(resolveRoute(undefined, () => null), undefined)
+  assert.equal(resolveRoute(undefined, () => ({ provider: '', model: 'y' })), undefined)
+  assert.equal(resolveRoute({ provider: 'only-provider' }, undefined), undefined)
+  assert.equal(resolveRoute(null, undefined), undefined)
 })

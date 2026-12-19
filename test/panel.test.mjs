@@ -1,13 +1,9 @@
 /**
- * Panel-facing contracts that node tests can check, and the limits of what they
- * cannot. Two kinds of check live here:
+ * Tests for parsed question data and panel markup.
  *
- *  - BEHAVIOURAL: `parseQuestions` run directly. These prove the parsed data the
- *    panel receives (the fallback `why`, the suggestion bounds, tolerant parsing).
- *  - STRING ASSERTIONS on client.js: these pin the markup classes the panel uses,
- *    because node cannot render CSS. They catch a class being put back on the
- *    wrong line; they do NOT prove the page looks right. Only the manual visual
- *    pass in docs/acceptance.md can do that.
+ * Behavioural cases run `parseQuestions` directly. Source assertions inspect
+ * the markup classes in client.js; visual layout and styling are checked with
+ * the manual pass in docs/acceptance.md.
  *
  * Run: node --test test/panel.test.mjs
  */
@@ -87,7 +83,7 @@ test('tolerance: a truncated array keeps the complete items it can read', () => 
   assert.equal(out[0].question, 'First?')
 })
 
-// -------------------------------------------- source assertions: the Owner's defects
+// --------------------------------------------------- source assertions: panel markup
 
 test('the question text does not render with the micro-label class', () => {
   const line = lineWith('item.question')

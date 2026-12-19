@@ -1,8 +1,8 @@
 /**
- * The HTTP route, exercised through `handleRewrite` with a stub request and a
- * stub Harness context: no server, no network, no disk. These guard the wiring
- * the unit tests cannot see: a field dropped between `readRequest` and `enhance`
- * would pass every direct-`enhance` test and still break the browser.
+ * Tests for the HTTP route, exercised through `handleRewrite` with a stub
+ * request and a stub Harness context: no server, no network, no disk. These
+ * verify that fields passed between `readRequest` and `enhance` reach the model
+ * request and the response frames.
  *
  * Run: node --test test/route.test.mjs
  */
@@ -10,7 +10,12 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { handleRewrite, resolveRoute } from '../index.js'
 
-const OPTIONS = { config: {}, maxDraftChars: 8000, maxTokens: 1200, currentSelection: () => undefined }
+const OPTIONS = {
+  maxDraftChars: 8000,
+  maxTokens: 1200,
+  sessionSelection: () => ({ provider: 'p', model: 'm' }),
+  currentSelection: () => undefined,
+}
 
 /**
  * A stub Harness context whose LLM service yields the given text once per call.
@@ -49,7 +54,7 @@ const ASK_ANSWER = JSON.stringify([
   { question: 'Which file holds the login check?', why: 'Decides where the fix goes.' },
 ])
 
-// ------------------------------------------------- the wiring regression guard
+// ------------------------------------------------- request-to-seam wiring
 
 test('route: ask mode yields exactly one done with empty text and questions', async () => {
   const { ctx, calls } = stubCtx(ASK_ANSWER)
@@ -60,6 +65,7 @@ test('route: ask mode yields exactly one done with empty text and questions', as
   assert.equal(frames[0].type, 'done')
   assert.equal(frames[0].text, '')
   assert.ok(Array.isArray(frames[0].questions) && frames[0].questions.length >= 1)
+  assert.deepEqual(frames[0].route, { provider: 'p', model: 'm' })
   assert.equal(calls.length, 1, 'the model was called once for the ask')
 })
 
@@ -71,6 +77,7 @@ test('route: compose done carries meta and no questions key', async () => {
   assert.ok(done, 'a done frame')
   assert.ok(done.meta && typeof done.meta === 'object')
   assert.equal('questions' in done, false)
+  assert.deepEqual(done.route, { provider: 'p', model: 'm' })
 })
 
 test('route: a request with no mode is compose (compatibility)', async () => {
@@ -91,6 +98,50 @@ test('route: answers reach the model in compose mode', async () => {
   }), OPTIONS)
   const sent = JSON.stringify(calls[0].messages)
   assert.match(sent, /src\/auth\/session\.ts/u, 'the answer text is in the model request')
+})
+
+test('route: the live main-Session model wins over legacy browser route fields', async () => {
+  const { ctx, calls } = stubCtx('Fix the login flow. Done when the login test passes.')
+  const options = {
+    ...OPTIONS,
+    sessionSelection: sessionId => sessionId === 'session-main'
+      ? { provider: 'session-p', model: 'session-m', reasoningEffort: 'high' }
+      : undefined,
+  }
+  const response = await handleRewrite(ctx, requestOf({
+    mode: 'compose',
+    text: 'fix the login bug pls',
+    sessionId: 'session-main',
+    provider: 'browser-p',
+    model: 'browser-m',
+  }), options)
+  assert.equal(response.status, 200)
+  await framesOf(response)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].provider, 'session-p')
+  assert.equal(calls[0].model, 'session-m')
+  assert.equal(calls[0].reasoningEffort, 'high')
+  assert.equal(calls[0].sessionId, 'session-main')
+})
+
+test('route: a Session without a live route uses the installation default, not browser fields', async () => {
+  const { ctx, calls } = stubCtx('Fix the login flow. Done when the login test passes.')
+  const options = {
+    ...OPTIONS,
+    sessionSelection: () => undefined,
+    currentSelection: () => ({ provider: 'default-p', model: 'default-m' }),
+  }
+  const response = await handleRewrite(ctx, requestOf({
+    mode: 'compose',
+    text: 'fix the login bug pls',
+    sessionId: 'session-main',
+    provider: 'browser-p',
+    model: 'browser-m',
+  }), options)
+  assert.equal(response.status, 200)
+  await framesOf(response)
+  assert.equal(calls[0].provider, 'default-p')
+  assert.equal(calls[0].model, 'default-m')
 })
 
 // ------------------------------------------------------------ refusals
@@ -123,32 +174,27 @@ test('route: a model failure in ask mode surfaces one error frame at status 200'
   const errors = frames.filter(frame => frame.type === 'error')
   assert.equal(errors.length, 1, 'exactly one error frame')
   assert.equal(errors[0].code, 'model-failed')
+  assert.deepEqual(errors[0].route, { provider: 'p', model: 'm' })
   assert.equal(frames.filter(frame => frame.type === 'done').length, 0, 'no done after the error')
 })
 
-// ------------------------------------------------ route precedence branches
-// A pin counts only when provider and model are both set: a half-filled pin is
-// "no pin", so the request or session route wins. Kept beside the route tests
-// because they exercise the same resolution the handler performs.
+// --------------------------------------------------------- route resolution
+// The main Session is the only selection surface; there is no plugin-level pin.
 
-const precedenceSession = () => ({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash' })
-const precedencePin = { provider: 'pin-p', model: 'pin-m' }
-const precedenceRequested = { provider: 'req-p', model: 'req-m' }
+const liveSession = () => ({ provider: 'dsh-opencode-go', model: 'deepseek-v4.1-flash', reasoningEffort: 'high' })
+const installationDefault = () => ({ provider: 'default-p', model: 'default-m' })
 
-test('a full pin wins over the request and the session', () => {
-  assert.deepEqual(resolveRoute(precedencePin, precedenceRequested, precedenceSession), { provider: 'pin-p', model: 'pin-m' })
+test('the live main-Session route wins over the installation default', () => {
+  assert.deepEqual(resolveRoute(liveSession(), installationDefault), liveSession())
 })
 
-test('an empty pin falls through to the request, then the session', () => {
-  assert.deepEqual(resolveRoute({ provider: '', model: '' }, precedenceRequested, precedenceSession), precedenceRequested)
-  assert.deepEqual(resolveRoute({ provider: '', model: '' }, undefined, precedenceSession), precedenceSession())
+test('the installation default is used only when the main Session has no live route', () => {
+  assert.deepEqual(resolveRoute(undefined, installationDefault), installationDefault())
+  assert.deepEqual(resolveRoute({ provider: '', model: '' }, installationDefault), installationDefault())
 })
 
-test('a half-filled pin is treated as no pin, not as a broken route', () => {
-  assert.deepEqual(resolveRoute({ provider: 'pin-p', model: '' }, precedenceRequested, precedenceSession), precedenceRequested)
-  assert.deepEqual(resolveRoute({ provider: '', model: 'pin-m' }, undefined, precedenceSession), precedenceSession())
-})
-
-test('an empty pin with no request and no session route resolves to nothing', () => {
-  assert.equal(resolveRoute({ provider: '', model: '' }, undefined, () => undefined), undefined)
+test('an incomplete Session route is ignored and no route resolves to nothing', () => {
+  assert.deepEqual(resolveRoute({ provider: 'only-provider' }, installationDefault), installationDefault())
+  assert.equal(resolveRoute(undefined, () => undefined), undefined)
+  assert.equal(resolveRoute(null, () => null), undefined)
 })

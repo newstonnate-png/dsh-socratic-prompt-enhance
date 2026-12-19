@@ -60,7 +60,7 @@ window.__ModuleLoader__.load({
         'panel.close': 'Close',
         'panel.stale': 'The draft changed after this rewrite started. Retry to improve the current text.',
         'panel.hostOlder': 'The Host half of this plugin is older than its client half, so your Session id never reached the provider. Restart DSH — a page refresh is not enough.',
-        'panel.emptyResult': 'The model returned nothing. Its route may be rate-limited or out of quota: check the model in the composer, then Retry, or Cancel and keep your text.',
+        'panel.emptyResult': 'The model returned no message text. It may have spent its output budget on reasoning, or the route may be rate-limited or out of quota. Check the model in the composer, then Retry, or Cancel and keep your text.',
         'panel.error': 'The rewrite failed',
         'panel.rejected': 'The rewrite was refused',
         'panel.markerMissing': 'Cannot apply: the marker {marker} is no longer in the rewritten prompt. Put it back where the reference belongs, or cancel.',
@@ -74,14 +74,6 @@ window.__ModuleLoader__.load({
         'chip.redo': 'Redo',
         'chip.dismiss': 'Dismiss',
         'chip.stale': 'The draft changed since this rewrite, so undo would overwrite your edits.',
-        'model.inherit': 'Same as this chat',
-        'model.missing': '{name} (saved, not in the current list)',
-        'model.hint': 'Blank means the rewrite uses the model of the chat you are in.',
-        'model.loading': 'Loading the model list…',
-        'model.failed': 'The model list could not load. Enter a provider and a model instead.',
-        'model.providerLabel': 'Provider',
-        'model.modelLabel': 'Model',
-        'model.restartNote': 'Saving restarts the plugin. Your draft is not affected.',
         'ask.heading': 'A few questions first',
         'ask.intro': 'Answer what you can; every answer is optional. Skip sends your draft to be rewritten as it is.',
         'ask.loading': 'Finding the questions that would change the result…',
@@ -114,7 +106,7 @@ window.__ModuleLoader__.load({
         'panel.close': '关闭',
         'panel.stale': '改写开始后草稿被改动了。请重试，改写当前文本。',
         'panel.hostOlder': '插件的 Host 部分比客户端旧，会话标识没有传到模型服务。请重启 DSH，刷新页面不够。',
-        'panel.emptyResult': '模型没有返回内容。当前模型可能被限流或配额用尽：请检查输入框里的模型，然后重试，或取消并保留原文。',
+        'panel.emptyResult': '模型没有返回消息文本。输出预算可能被推理耗尽，或当前路由被限流、配额用尽。请检查输入框里的模型后重试，或取消并保留原文。',
         'panel.error': '改写失败',
         'panel.rejected': '改写被拒绝',
         'panel.markerMissing': '无法应用：改写后的提示词里已经没有标记 {marker}。请把它放回引用所在的位置，或取消。',
@@ -128,14 +120,6 @@ window.__ModuleLoader__.load({
         'chip.redo': '重做',
         'chip.dismiss': '关闭',
         'chip.stale': '改写后草稿又被修改，撤销会覆盖你的改动。',
-        'model.inherit': '与当前对话相同',
-        'model.missing': '{name}（已保存，但不在当前列表中）',
-        'model.hint': '留空则改写使用当前对话所用的模型。',
-        'model.loading': '正在加载模型列表…',
-        'model.failed': '无法加载模型列表。请改为填写服务商和模型。',
-        'model.providerLabel': '服务商',
-        'model.modelLabel': '模型',
-        'model.restartNote': '保存会重启本插件，你的草稿不受影响。',
         'ask.heading': '先回答几个问题',
         'ask.intro': '能答的就答，每一题都可以不答。跳过则按原稿直接改写。',
         'ask.loading': '正在找出会改变结果的问题…',
@@ -249,8 +233,8 @@ window.__ModuleLoader__.load({
       for (const entry of value) {
         if (entry === null || typeof entry !== 'object') continue
         if (typeof entry.marker !== 'string' || entry.marker === '') continue
-        // The Host echoes the string id the request carried; tolerate a number
-        // as well so a future Host that keeps the editor's integer still works.
+        // The Host normally echoes the string id from the request; numeric ids
+        // are accepted and converted to strings.
         const raw = entry.occurrenceId
         const occurrenceId = typeof raw === 'string'
           ? raw
@@ -268,6 +252,24 @@ window.__ModuleLoader__.load({
         label: typeof value.label === 'string' ? value.label : null,
         reading: typeof value.reading === 'string' ? value.reading : null,
         confidence: value.confidence === 'low' ? 'low' : value.confidence === 'high' ? 'high' : null,
+      }
+    }
+
+    /**
+     * Read the route the Host actually used. The Host owns model inheritance, so
+     * the panel shows the route echoed on the terminal frame instead of guessing
+     * from browser-side Session state.
+     */
+    function readRoute(value) {
+      if (value === null || typeof value !== 'object' || Array.isArray(value)) return null
+      if (typeof value.provider !== 'string' || value.provider === '') return null
+      if (typeof value.model !== 'string' || value.model === '') return null
+      return {
+        provider: value.provider,
+        model: value.model,
+        ...(typeof value.reasoningEffort === 'string' && value.reasoningEffort !== ''
+          ? { reasoningEffort: value.reasoningEffort }
+          : {}),
       }
     }
 
@@ -335,7 +337,7 @@ window.__ModuleLoader__.load({
      * only fills the panel's `asking` state. Any failure ends the round quietly,
      * so the person can still rewrite straight away.
      * @param {ReturnType<typeof createStore>} store - shared store.
-     * @param {{ text: string, rev: number, sessionId?: string, route?: any }} request - the draft snapshot and route.
+     * @param {{ text: string, rev: number, sessionId?: string }} request - the draft snapshot and Session.
      */
     async function runAsk(store, request) {
       cancelRequest()
@@ -353,7 +355,7 @@ window.__ModuleLoader__.load({
         error: null,
         errorCode: null,
         applyError: null,
-        route: request.route === undefined ? null : request.route,
+        route: null,
       })
       try {
         const response = await fetch(ROUTE, {
@@ -363,11 +365,6 @@ window.__ModuleLoader__.load({
             mode: 'ask',
             text: request.text,
             sessionId: request.sessionId,
-            ...(request.route === null || request.route === undefined ? {} : {
-              provider: request.route.provider,
-              model: request.route.model,
-              ...(typeof request.route.reasoningEffort === 'string' ? { reasoningEffort: request.route.reasoningEffort } : {}),
-            }),
           }),
           signal: controller.signal,
         })
@@ -384,6 +381,7 @@ window.__ModuleLoader__.load({
             error: typeof terminal.message === 'string' ? terminal.message : null,
             questions: [], answers: [], askSource: '',
             text: '', references: [], meta: null,
+            route: readRoute(terminal.route),
           })
           return
         }
@@ -407,12 +405,16 @@ window.__ModuleLoader__.load({
             rev: request.rev,
             intent: '',
             sessionId: request.sessionId,
-            route: request.route,
             references: request.references,
           })
           return
         }
-        store.set({ phase: 'asking', questions, answers: questions.map(() => '') })
+        store.set({
+          phase: 'asking',
+          questions,
+          answers: questions.map(() => ''),
+          route: readRoute(terminal.route),
+        })
       } catch (error) {
         if (controller.signal.aborted) {
           if (activeRequest === null || activeRequest === controller) {
@@ -467,7 +469,7 @@ window.__ModuleLoader__.load({
     /**
      * Stream one rewrite into the store.
      * @param {ReturnType<typeof createStore>} store - shared store.
-     * @param {{ text: string, rev: number, intent: string, sessionId?: string, route?: any, references?: any[], answers?: string[] }} request - draft snapshot, optional intent, the reference ranges the Host replaces, and any answers to the ask round.
+     * @param {{ text: string, rev: number, intent: string, sessionId?: string, references?: any[], answers?: string[] }} request - draft snapshot, optional intent, the reference ranges the Host replaces, and any answers to the ask round.
      */
     async function runRewrite(store, request) {
       cancelRequest()
@@ -484,7 +486,7 @@ window.__ModuleLoader__.load({
         error: null,
         errorCode: null,
         applyError: null,
-        route: request.route === undefined ? null : request.route,
+        route: null,
       })
       let settled = false
       try {
@@ -498,11 +500,6 @@ window.__ModuleLoader__.load({
             sessionId: request.sessionId,
             ...(references.length === 0 ? {} : { references }),
             ...(Array.isArray(request.answers) && request.answers.length > 0 ? { answers: request.answers } : {}),
-            ...(request.route === null || request.route === undefined ? {} : {
-              provider: request.route.provider,
-              model: request.route.model,
-              ...(typeof request.route.reasoningEffort === 'string' ? { reasoningEffort: request.route.reasoningEffort } : {}),
-            }),
           }),
           signal: controller.signal,
         })
@@ -549,7 +546,15 @@ window.__ModuleLoader__.load({
             const text = typeof frame.text === 'string' ? frame.text : ''
             const meta = readMeta(frame.meta)
             if (text.trim() === '') {
-              store.set({ phase: 'error', errorCode: 'empty-result', error: null, text: '', references: [], meta: null })
+              store.set({
+                phase: 'error',
+                errorCode: 'empty-result',
+                error: null,
+                text: '',
+                references: [],
+                meta: null,
+                route: readRoute(frame.route),
+              })
               return
             }
             store.set({
@@ -560,6 +565,7 @@ window.__ModuleLoader__.load({
               error: null,
               errorCode: null,
               applyError: null,
+              route: readRoute(frame.route),
             })
             return
           }
@@ -572,6 +578,7 @@ window.__ModuleLoader__.load({
               text: '',
               references: [],
               meta: null,
+              route: readRoute(frame.route),
             })
           }
         }
@@ -678,10 +685,8 @@ window.__ModuleLoader__.load({
     // ------------------------------------------------------------------- text
 
     /**
-     * Read the session input state through the injected selector hook.
-     * The hook exists for every Session-scope slot; the guard only protects the
-     * seat from a prop-shape change in a future Harness, and the prop shape of a
-     * mounted entry never changes, so the hook order stays stable.
+     * Read the session input state through the injected selector hook. The
+     * guard handles a missing hook without changing hook order.
      * @param {unknown} useInput - injected selector hook.
      * @returns {any} the input state, or undefined.
      */
@@ -700,7 +705,7 @@ window.__ModuleLoader__.load({
     // ----------------------------------------------------------------- button
 
     function ProbeButton(props) {
-      const { store, t, useInput, sessionId, routeOf, seat } = props
+      const { store, t, useInput, sessionId, seat } = props
       const input = readInput(useInput)
       const draft = input && typeof input.draft === 'string' ? input.draft : ''
       const rev = input && typeof input.draftRev === 'number' ? input.draftRev : 0
@@ -728,7 +733,6 @@ window.__ModuleLoader__.load({
               text: draft,
               rev,
               sessionId,
-              route: routeOf(sessionId),
               references: requestReferences(input),
             })
           },
@@ -761,7 +765,7 @@ window.__ModuleLoader__.load({
     }
 
     function ProbePanel(props) {
-      const { store, t, useInput, inputActions, sessionId, routeOf } = props
+      const { store, t, useInput, inputActions, sessionId } = props
       const input = readInput(useInput)
       const snapshot = React.useSyncExternalStore(store.subscribe, store.get)
       const [intent, setIntent] = React.useState('')
@@ -885,7 +889,6 @@ window.__ModuleLoader__.load({
             rev,
             intent: '',
             sessionId,
-            route: routeOf(sessionId),
             references: requestReferences(input),
             ...(answers === undefined ? {} : { answers }),
           })
@@ -1048,7 +1051,6 @@ window.__ModuleLoader__.load({
           rev,
           intent,
           sessionId,
-          route: routeOf(sessionId),
           references: requestReferences(input),
         })
       }
@@ -1245,136 +1247,6 @@ window.__ModuleLoader__.load({
 
     // -------------------------------------------------------------- activation
 
-    /**
-     * The model pin a saved config carries. A provider and a model are only ever
-     * meaningful as a pair: the Host resolves a pin only when both are set, so a
-     * half-filled pair reads as "no pin" there and must read the same here.
-     * @param {{ provider?: unknown, model?: unknown } | null | undefined} config - the saved values.
-     * @returns {{ provider: string, model: string } | null} the pin, or null for "Same as this chat".
-     */
-    function pinFromConfig(config) {
-      const provider = config && typeof config.provider === 'string' ? config.provider.trim() : ''
-      const model = config && typeof config.model === 'string' ? config.model.trim() : ''
-      if (provider === '' || model === '') return null
-      return { provider, model }
-    }
-
-    /**
-     * What a picker choice writes. "Same as this chat" writes both fields empty;
-     * a model writes both. Never one without the other.
-     * @param {{ provider: string, model: string } | null} pin - the chosen pin, or null.
-     * @returns {{ provider: string, model: string }} the two values to save.
-     */
-    function pinPayload(pin) {
-      return pin === null ? { provider: '', model: '' } : { provider: pin.provider, model: pin.model }
-    }
-
-    /**
-     * Build the picker's options from the live catalog. The first option is always
-     * "Same as this chat" and is selected when no pin is saved. A saved pin missing
-     * from the catalog is kept, flagged, and selected, so the choice is never hidden.
-     * @param {{ groups?: { id: string, name: string, models?: { id: string, name?: string }[] }[] } | null | undefined} catalog - the model catalog.
-     * @param {{ provider: string, model: string } | null} saved - the saved pin, or null.
-     * @returns {{ value: string, kind: 'inherit' | 'model' | 'missing', name: string, pin: { provider: string, model: string } | null, selected: boolean, missing: boolean }[]}
-     */
-    function buildPickerOptions(catalog, saved) {
-      // Only providers that can route right now; a provider in `failures` is never offered.
-      const routable = catalog && Array.isArray(catalog.routableProviders) ? new Set(catalog.routableProviders) : new Set()
-      const groups = catalog && Array.isArray(catalog.groups)
-        ? catalog.groups.filter(group => routable.has(group.id))
-        : []
-      const options = [{ value: 'inherit', kind: 'inherit', name: '', pin: null, selected: saved === null, missing: false }]
-      let found = false
-      for (const group of groups) {
-        for (const model of Array.isArray(group.models) ? group.models : []) {
-          const pin = { provider: group.id, model: model.id }
-          const selected = saved !== null && saved.provider === pin.provider && saved.model === pin.model
-          if (selected) found = true
-          options.push({
-            value: group.id + '/' + model.id,
-            kind: 'model',
-            name: (model.name || model.id) + ' · ' + (group.name || group.id),
-            pin,
-            selected,
-            missing: false,
-          })
-        }
-      }
-      if (saved !== null && !found) {
-        options.push({
-          value: saved.provider + '/' + saved.model,
-          kind: 'missing',
-          name: saved.model + ' · ' + saved.provider,
-          pin: saved,
-          selected: true,
-          missing: true,
-        })
-      }
-      return options
-    }
-
-    /**
-     * The plugin's own configuration page. The live catalog is not reachable from a
-     * plugin client through a public API, so this page takes the provider and the
-     * model as text. Both are saved together or not at all: a half pin is no pin.
-     * @param {{ t: (key: string) => string, form?: { state: { value?: any }, mutate: any } }} props - the page props.
-     */
-    function ModelFields(props) {
-      const { t, form, catalogOf } = props
-      const [catalog, setCatalog] = React.useState({ status: 'loading', value: null, reason: '' })
-      React.useEffect(() => {
-        let live = true
-        Promise.resolve()
-          .then(() => catalogOf())
-          .then(response => {
-            if (!live) return
-            if (response && response.ok) setCatalog({ status: 'ready', value: response.value, reason: '' })
-            else setCatalog({ status: 'failed', value: null, reason: response && response.error ? response.error.code + ': ' + response.error.message : '' })
-          })
-          .catch(error => { if (live) setCatalog({ status: 'failed', value: null, reason: String(error && error.message ? error.message : error) }) })
-        return () => { live = false }
-      }, [catalogOf])
-      // Read saved values only once the Host has accepted them: while loading they are undefined.
-      const saved = form && form.state && form.state.status === 'ready' ? pinFromConfig(form.state.value) : null
-      const [provider, setProvider] = React.useState(saved ? saved.provider : '')
-      const [model, setModel] = React.useState(saved ? saved.model : '')
-      const save = () => {
-        if (form === undefined) return
-        const pin = provider.trim() === '' || model.trim() === ''
-          ? null
-          : { provider: provider.trim(), model: model.trim() }
-        void form.mutate(pinPayload(pin))
-      }
-      if (catalog.status === 'loading') return h('div', { className: 'dsh-spe-help' }, t('model.loading'))
-      if (catalog.status === 'ready') {
-        const options = buildPickerOptions(catalog.value, saved)
-        const label = option => option.kind === 'inherit' ? t('model.inherit')
-          : option.kind === 'missing' ? t('model.missing', { name: option.name }) : option.name
-        const selectedValue = (options.find(option => option.selected) || options[0]).value
-        const choose = value => {
-          const option = options.find(entry => entry.value === value)
-          if (option === undefined || form === undefined) return
-          void form.mutate(pinPayload(option.pin))
-        }
-        return h('div', { className: 'dsh-spe-qa' },
-          h('label', { className: 'dsh-spe-question' }, t('model.modelLabel')),
-          h('select', { className: 'dsh-spe-input', value: selectedValue,
-            onChange: event => { choose(event.currentTarget.value) } },
-          options.map(option => h('option', { key: option.value, value: option.value }, label(option)))),
-          h('div', { className: 'dsh-spe-help' }, t('model.hint')),
-          h('div', { className: 'dsh-spe-help' }, t('model.restartNote')))
-      }
-      return h('div', { className: 'dsh-spe-qa' },
-        h('div', { className: 'dsh-spe-help' }, catalog.reason ? t('model.failed') + ' (' + catalog.reason + ')' : t('model.failed')),
-        h('div', { className: 'dsh-spe-help' }, t('model.hint')),
-        h('input', { className: 'dsh-spe-input', placeholder: t('model.providerLabel'), value: provider,
-          'aria-label': t('model.providerLabel'), onChange: event => { setProvider(event.currentTarget.value) } }),
-        h('input', { className: 'dsh-spe-input', placeholder: t('model.modelLabel'), value: model,
-          'aria-label': t('model.modelLabel'), onChange: event => { setModel(event.currentTarget.value) } }),
-        h('button', { type: 'button', className: 'dsh-spe-act dsh-spe-apply', onClick: save }, t('panel.apply')),
-        h('div', { className: 'dsh-spe-help' }, t('model.restartNote')))
-    }
-
     /** Build a translator over the Client locale service with an English fallback. */
     function makeTranslator(ctx) {
       let translate = (key, params) => fill(DICTS.en[key] || key, params)
@@ -1412,64 +1284,28 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      inject: ['slots', 'locale', 'remote', 'remote.session'],
+      inject: ['slots', 'locale'],
       apply(ctx) {
         const store = createStore()
         const t = makeTranslator(ctx)
-        const sessions = typeof ctx.get === 'function' ? ctx.get('sessions') : undefined
-        /**
-         * Read the route this Session is currently using — the same selection the
-         * composer's model control shows. `next` is the route the next model step
-         * will use; `lastUsed` covers a Session that has not recorded `next` yet.
-         * @param {unknown} sessionId - the slot's Session id.
-         * @returns {{ provider: string, model: string, reasoningEffort?: string } | null} the route, or null.
-         */
-        const routeOf = sessionId => {
-          try {
-            const binding = sessions === undefined || sessions === null ? undefined : sessions.binding(sessionId)
-            const projections = binding === undefined ? undefined : binding.session.projections
-            const face = projections === undefined ? undefined : projections.faceOf('modelSelection')
-            const projection = face === undefined ? undefined : face.getSnapshot()
-            const selection = projection === undefined || projection === null
-              ? undefined
-              : (projection.next !== null && projection.next !== undefined ? projection.next : projection.lastUsed)
-            if (selection === undefined || selection === null) return null
-            if (typeof selection.provider !== 'string' || typeof selection.model !== 'string') return null
-            return {
-              provider: selection.provider,
-              model: selection.model,
-              ...(typeof selection.reasoningEffort === 'string' ? { reasoningEffort: selection.reasoningEffort } : {}),
-            }
-          } catch {
-            // A Session without a live binding falls back to the Host's own default route.
-            return null
-          }
-        }
         // Preferred: the composer's own trailing seat, immediately left of Send.
         ctx.slots.inject('conversation.input.trailing', () => ctx.slots.register({
           name: 'conversation.input.trailing',
           id: 'dsh-socratic-prompt-enhance',
           order: 5,
-        }, props => h(ProbeButton, Object.assign({}, props, { store, t, routeOf, seat: 'trailing' }))))
-        // The plugin's own configuration page, keyed by its row id. Field values come
-        // from the Host form; the catalog comes from the shared model directory.
-        ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-          name: 'plugins.row.config',
-          id: 'dsh-socratic-prompt-enhance#dsh-socratic-prompt-enhance',
-          key: 'dsh-socratic-prompt-enhance#dsh-socratic-prompt-enhance',
-        }, props => props.view === 'page' ? h(ModelFields, { t, form: props.form, catalogOf: () => ctx.remote.session.modelCatalog() }) : null))
-        // Fallback for a Harness that predates that seat: the right-hand group.
+        }, props => h(ProbeButton, Object.assign({}, props, { store, t, seat: 'trailing' }))))
+        // Fallback for builds without the preferred seat: the right-hand group.
         // CSS hides this one whenever the trailing seat rendered.
         ctx.slots.inject('conversation.input.right', () => ctx.slots.register({
           name: 'conversation.input.right',
           id: 'dsh-socratic-prompt-enhance',
           order: 5,
-        }, props => h(ProbeButton, Object.assign({}, props, { store, t, routeOf, seat: 'right' }))))
+        }, props => h(ProbeButton, Object.assign({}, props, { store, t, seat: 'right' }))))
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: 'dsh-socratic-prompt-enhance-panel',
           order: 40,
-        }, props => h(ProbePanel, Object.assign({}, props, { store, t, routeOf }))))
+        }, props => h(ProbePanel, Object.assign({}, props, { store, t }))))
         ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: 'dsh-socratic-prompt-enhance-undo',

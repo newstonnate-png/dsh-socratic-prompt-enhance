@@ -1,14 +1,7 @@
 /**
- * The ask mode and the answer bounds, exercised through `enhance()` with a
- * scripted model port: no Harness, no HTTP, no network, no clock. Nothing here
- * writes to disk.
- *
- * Status: these tests are written against the contract agreed in the group
- * (mode 'ask' returns questions and no message text; mode 'compose' accepts
- * answers). Until that Host change lands, the ask and answer cases are expected
- * to fail; the compatibility and regression cases should pass already. Every
- * case here runs against a SCRIPTED port. None of them proves what a live model
- * writes.
+ * Tests for ask mode, answer bounds and output filtering, exercised through
+ * `enhance()` with a scripted model port: no Harness, no HTTP, no network, no
+ * clock. Nothing here writes to disk.
  *
  * Run: node --test test/ask.test.mjs
  */
@@ -68,7 +61,7 @@ function askAnswer(questions) {
   return JSON.stringify(questions)
 }
 
-// Generic adjectives the rewrite must never add (fixed list, see the rubric).
+// Generic adjectives the rewrite must never add (fixed list; see the rewrite instructions).
 const GENERIC = ['robust', 'clean', 'well-tested', 'comprehensive', 'seamless', 'production-ready', 'best-practice', 'scalable', 'elegant', 'optimal']
 
 // ---------------------------------------------------------- ask mode: shape
@@ -181,23 +174,22 @@ test('a fenced trailer inside an answer never reaches done.text or any preview',
   }
 })
 
-// ----------------------------------------------- regression on the defect
+// ---------------------------------------------------------- prompt instructions
 
-test('SYSTEM_PROMPT no longer carries the padding template or the growth cap', () => {
-  assert.doesNotMatch(SYSTEM_PROMPT, /one sentence each/u)
-  assert.doesNotMatch(SYSTEM_PROMPT, /never twice the draft/u)
+test('SYSTEM_PROMPT replaces paraphrase and padding with actionable specificity', () => {
+  const prompt = SYSTEM_PROMPT.replace(/\s+/gu, ' ')
+  assert.match(prompt, /A paraphrase is not an improvement/u)
+  assert.match(prompt, /make the task, scope, success criteria and verification explicit/u)
+  assert.match(prompt, /grounded requirements, not new features/u)
+  assert.doesNotMatch(prompt, /shortest prompt/u)
+  assert.doesNotMatch(prompt, /one sentence each/u)
+  assert.doesNotMatch(prompt, /never twice the draft/u)
 })
 
-test('SYSTEM_PROMPT carries the shortest-prompt clause', () => {
-  // The prompt is a line-array; the clause wraps across source lines, so match the joined text.
-  assert.match(SYSTEM_PROMPT.replace(/\s+/gu, ' '), /shortest prompt a competent coding agent can act on without asking a follow-up question/u)
-})
-
-// ------------------------------------------- recorded-output quality harness
+// ---------------------------------------------------- recorded-output filtering
 
 /**
- * RECORDED FIXTURES. These are model outputs captured earlier and stored here,
- * NOT a live model result. The harness checks the gate on the recorded text.
+ * Recorded model outputs used to check output constraints without a live model.
  * `expect: 'may-grow'` — a thin draft may grow and an answer-derived token must
  * appear. `expect: 'same-or-shorter'` — an already-complete draft must not grow
  * and must not gain a sentence.

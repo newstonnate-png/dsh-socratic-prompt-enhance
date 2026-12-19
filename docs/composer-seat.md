@@ -1,8 +1,8 @@
 # The composer seat
 
-Socratic prompt enhance prefers a seat that is not part of every DSH build: a `list` slot rendered
-between the composer's activity controls and the send button, so the action sits
-immediately left of Send.
+The plugin prefers a seat that is not part of every DSH build: a `list` slot
+rendered between the composer's activity controls and the send button, so the
+action sits immediately left of Send.
 
 The activity seat belongs to the control that occupies it, and the send button is
 host chrome, so a plugin cannot take that position on its own. On a build without
@@ -62,7 +62,7 @@ the fallback is hidden by a rule scoped to the composer card, so the button is
 never rendered twice:
 
 ```css
-[data-composer-card]:has(.dsh-el-btn-seat) .dsh-el-btn:not(.dsh-el-btn-seat) { display: none }
+[data-composer-card]:has(.dsh-spe-btn-seat) .dsh-spe-btn:not(.dsh-spe-btn-seat) { display: none }
 ```
 
 A build without this seat therefore needs no plugin change at all.
